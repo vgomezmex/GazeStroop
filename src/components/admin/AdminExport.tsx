@@ -145,7 +145,7 @@ export default function AdminExport() {
       }
 
       if (isMlDataset) {
-        // 4 archivos, uno por formato — el navegador maneja bien varias
+        // 6 archivos, uno por formato — el navegador maneja bien varias
         // descargas seguidas. Un pequeño espacio entre cada una evita que
         // algunos navegadores bloqueen descargas múltiples "simultáneas".
         const mlFiles: Array<[string, string]> = [
@@ -153,6 +153,8 @@ export default function AdminExport() {
           ['ml-block-level', 'stroop_ML_block_level.csv'],
           ['ml-condition-summary', 'stroop_ML_condition_summary.csv'],
           ['ml-qc-subjects', 'stroop_ML_QC_subjects.csv'],
+          ['ml-blinks', 'stroop_ML_blinks.csv'],
+          ['ml-mouse', 'stroop_ML_mouse.csv'],
         ]
         for (const [fmt, filename] of mlFiles) {
           await downloadOne(fmt, filename)
@@ -245,7 +247,7 @@ export default function AdminExport() {
                   <SelectItem value="ml-dataset">
                     <span className="flex items-center gap-2">
                       <FileSpreadsheet className="h-3.5 w-3.5" />
-                      Dataset ML (4 archivos)
+                      Dataset ML (6 archivos)
                     </span>
                   </SelectItem>
                   <SelectItem value="csv">CSV crudo (.csv)</SelectItem>

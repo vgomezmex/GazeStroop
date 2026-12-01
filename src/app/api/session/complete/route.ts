@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { mouseColumns } from '@/lib/mouseColumns';
+import { demographicColumns } from '@/lib/demographics'
 
 export async function POST(request: NextRequest) {
   try {
@@ -47,6 +49,8 @@ export async function POST(request: NextRequest) {
       calibrationStatus,
       calibrationErrorDeg,
       calibrationTimestamp,
+      calibrationScreenWidthCm,
+      calibrationViewingDistCm,
       // Results summary
       results,
     } = body;
@@ -128,6 +132,7 @@ export async function POST(request: NextRequest) {
             ...(participantData.exerciseLast3h && { exerciseLast3h: participantData.exerciseLast3h }),
             ...(participantData.lastMealTime != null && { lastMealTime: participantData.lastMealTime }),
             ...(participantData.locationComfort && { locationComfort: participantData.locationComfort }),
+            ...demographicColumns(participantData),
           },
         });
       }
@@ -184,6 +189,8 @@ export async function POST(request: NextRequest) {
               trialCompletedAt: trial.trialCompletedAt
                 ? new Date(trial.trialCompletedAt)
                 : new Date(),
+              // v35: movimiento del mouse (null si no hubo respuesta).
+              ...mouseColumns(trial.mouse, trial.mousePoints),
           };
 
           // BUG CORREGIDO: trialStartedAt solo debe fijarse al CREAR una
@@ -280,6 +287,12 @@ export async function POST(request: NextRequest) {
           }),
           ...(calibrationTimestamp && {
             calibrationTimestamp: new Date(calibrationTimestamp),
+          }),
+          ...(calibrationScreenWidthCm != null && {
+            calibrationScreenWidthCm: Number(calibrationScreenWidthCm),
+          }),
+          ...(calibrationViewingDistCm != null && {
+            calibrationViewingDistCm: Number(calibrationViewingDistCm),
           }),
           ...(nasaMentalDemand != null && {
             nasaMentalDemand: Number(nasaMentalDemand),

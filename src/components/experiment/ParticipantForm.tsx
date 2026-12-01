@@ -28,10 +28,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Save,
+  GraduationCap,
 } from 'lucide-react'
+import {
+  PROGRAMS, PROGRAM_LEVELS, SEMESTERS, YES_NO_PNR, YES_NO_DK_PNR, INDIGENOUS_LANGUAGES,
+  LOCALITY_TYPES, HIGH_SCHOOL_TYPES, GAME_HOURS, HANDEDNESS, MOUSE_HANDS, PREFER_NOT,
+  validateDemographics, demographicWarnings,
+} from '@/lib/demographics'
 import { toast } from 'sonner'
 
-type StepId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F'
+type StepId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G'
 
 const STEPS: { id: StepId; label: string; icon: typeof User }[] = [
   { id: 'A', label: 'Sociodemográficos', icon: User },
@@ -40,6 +46,7 @@ const STEPS: { id: StepId; label: string; icon: typeof User }[] = [
   { id: 'D', label: 'Estado actual', icon: Brain },
   { id: 'E', label: 'Consumo reciente', icon: Coffee },
   { id: 'F', label: 'Control exp.', icon: ClipboardCheck },
+  { id: 'G', label: 'Contexto académico', icon: GraduationCap },
 ]
 
 // --- Validation helpers ---
@@ -75,6 +82,8 @@ function validateSection(step: StepId, form: ReturnType<typeof useAppStore.getSt
       if (!form.lastMealTime) return 'Indique la hora de la última comida'
       if (!form.locationComfort) return 'Indique si se siente cómodo/a'
       return null
+    case 'G':
+      return validateDemographics(form)
   }
 }
 
@@ -118,6 +127,40 @@ function SliderField({
   )
 }
 
+// --- Select de una pregunta (lista de opciones) ---
+function ChoiceField({
+  label,
+  value,
+  options,
+  onChange,
+  hint,
+}: {
+  label: string
+  value: string
+  options: readonly string[]
+  onChange: (v: string) => void
+  hint?: string
+}) {
+  return (
+    <div className="space-y-2">
+      <Label>{label}</Label>
+      {hint && <p className="text-xs text-neutral-500">{hint}</p>}
+      <Select value={value || undefined} onValueChange={onChange}>
+        <SelectTrigger className="w-full max-w-md">
+          <SelectValue placeholder="Seleccione..." />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((o) => (
+            <SelectItem key={o} value={o}>
+              {o}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 export default function ParticipantForm() {
   const {
     participantForm,
@@ -133,7 +176,7 @@ export default function ParticipantForm() {
   } = useAppStore()
   const [currentStep, setCurrentStep] = useState<StepId>('A')
   const [errors, setErrors] = useState<Record<StepId, string | null>>({
-    A: null, B: null, C: null, D: null, E: null, F: null,
+    A: null, B: null, C: null, D: null, E: null, F: null, G: null,
   })
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -209,6 +252,11 @@ export default function ParticipantForm() {
           calibrationStatus: calibration.status,
           calibrationErrorDeg: calibration.errorDeg,
           calibrationTimestamp: calibration.timestamp,
+          calibrationScreenWidthCm: calibration.screenWidthCm ?? null,
+          calibrationViewingDistCm: calibration.viewingDistanceCm ?? null,
+          optionAreaWidthPx: config.optionAreaMaxWidthPx,
+          optionAreaHeightVh: config.optionAreaHeightVh,
+          practiceEnabled: config.practiceEnabled,
         }),
       })
       const data = await res.json()
@@ -339,7 +387,10 @@ export default function ParticipantForm() {
 
                 {/* Escolaridad */}
                 <div className="space-y-2">
-                  <Label>Escolaridad *</Label>
+                  <Label>Escolaridad (nivel máximo que ya terminó) *</Label>
+                  <p className="text-xs text-neutral-500">
+                    Si hoy cursa una licenciatura, su nivel terminado suele ser «Educación media superior».
+                  </p>
                   <Select
                     value={participantForm.education}
                     onValueChange={(v) => u('education', v)}
@@ -686,6 +737,195 @@ export default function ParticipantForm() {
                     ))}
                   </RadioGroup>
                 </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* ========== SECTION G: Contexto académico y sociocultural ========== */}
+          {currentStep === 'G' && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-lg">
+                  <GraduationCap className="h-5 w-5 text-amber-600" />
+                  Sección G — Contexto académico y sociocultural
+                </CardTitle>
+                <CardDescription>
+                  Estos datos se usan solo para describir y comparar a los grupos del estudio. Las
+                  preguntas sin asterisco son opcionales: puede elegir «{PREFER_NOT}» o dejarlas en blanco.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                {demographicWarnings(participantForm).length > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 text-amber-900 text-sm px-4 py-3 rounded-lg space-y-1">
+                    <p className="font-medium">Por favor confirme estos datos (puede continuar si son correctos):</p>
+                    <ul className="list-disc pl-5 space-y-1">
+                      {demographicWarnings(participantForm).map((w) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <ChoiceField
+                  label="Nivel de estudios en la UNSIS *"
+                  value={participantForm.programLevel}
+                  options={PROGRAM_LEVELS}
+                  onChange={(v) => {
+                    u('programLevel', v)
+                    u('program', '')
+                    u('programOther', '')
+                  }}
+                />
+
+                {(participantForm.programLevel === 'Licenciatura' ||
+                  participantForm.programLevel === 'Maestría' ||
+                  participantForm.programLevel === 'Doctorado') && (
+                  <ChoiceField
+                    label="Carrera o programa *"
+                    value={participantForm.program}
+                    options={PROGRAMS[participantForm.programLevel]}
+                    onChange={(v) => u('program', v)}
+                  />
+                )}
+
+                {participantForm.programLevel === PROGRAM_LEVELS[3] && (
+                  <div className="space-y-2">
+                    <Label htmlFor="program-other">Carrera o programa *</Label>
+                    <Input
+                      id="program-other"
+                      maxLength={120}
+                      value={participantForm.programOther}
+                      onChange={(e) => u('programOther', e.target.value)}
+                      className="max-w-md"
+                    />
+                  </div>
+                )}
+
+                <ChoiceField
+                  label="Semestre o cuatrimestre que cursa"
+                  value={participantForm.semester}
+                  options={SEMESTERS}
+                  onChange={(v) => u('semester', v)}
+                />
+
+                <Separator />
+
+                <ChoiceField
+                  label="¿Se considera una persona indígena?"
+                  value={participantForm.indigenousSelfId}
+                  options={YES_NO_DK_PNR}
+                  onChange={(v) => u('indigenousSelfId', v)}
+                />
+                <ChoiceField
+                  label="¿Habla alguna lengua indígena?"
+                  value={participantForm.speaksIndigenousLanguage}
+                  options={YES_NO_PNR}
+                  onChange={(v) => u('speaksIndigenousLanguage', v)}
+                />
+                {participantForm.speaksIndigenousLanguage === 'Sí' && (
+                  <ChoiceField
+                    label="¿Cuál lengua indígena habla? *"
+                    value={participantForm.indigenousLanguage}
+                    options={INDIGENOUS_LANGUAGES}
+                    onChange={(v) => u('indigenousLanguage', v)}
+                  />
+                )}
+                <ChoiceField
+                  label="¿El español es su primera lengua (la que aprendió primero en casa)?"
+                  value={participantForm.spanishFirstLanguage}
+                  options={YES_NO_PNR}
+                  onChange={(v) => u('spanishFirstLanguage', v)}
+                />
+
+                <Separator />
+
+                <div className="space-y-2">
+                  <Label htmlFor="origin-mun">Municipio donde vivió la mayor parte de su infancia</Label>
+                  <Input
+                    id="origin-mun"
+                    maxLength={120}
+                    placeholder="Ej. Miahuatlán de Porfirio Díaz"
+                    value={participantForm.originMunicipality}
+                    onChange={(e) => u('originMunicipality', e.target.value)}
+                    className="max-w-md"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="origin-state">Estado</Label>
+                  <Input
+                    id="origin-state"
+                    maxLength={120}
+                    value={participantForm.originState}
+                    onChange={(e) => u('originState', e.target.value)}
+                    className="max-w-xs"
+                  />
+                </div>
+                <ChoiceField
+                  label="Esa localidad era..."
+                  value={participantForm.originLocalityType}
+                  options={LOCALITY_TYPES}
+                  onChange={(v) => u('originLocalityType', v)}
+                />
+
+                <Separator />
+
+                <ChoiceField
+                  label="Tipo de bachillerato que cursó"
+                  value={participantForm.highSchoolType}
+                  options={HIGH_SCHOOL_TYPES}
+                  onChange={(v) => u('highSchoolType', v)}
+                />
+                <div className="space-y-2">
+                  <Label htmlFor="entry-year">Año en que ingresó a la universidad</Label>
+                  <Input
+                    id="entry-year"
+                    type="number"
+                    min={1990}
+                    max={new Date().getFullYear() + 1}
+                    placeholder="Ej. 2024"
+                    value={participantForm.universityEntryYear}
+                    onChange={(e) => u('universityEntryYear', e.target.value)}
+                    className="max-w-[200px]"
+                  />
+                </div>
+                <ChoiceField
+                  label="¿Trabaja mientras estudia?"
+                  value={participantForm.worksWhileStudying}
+                  options={YES_NO_PNR}
+                  onChange={(v) => u('worksWhileStudying', v)}
+                />
+                <ChoiceField
+                  label="¿Cambió de lugar de residencia para estudiar?"
+                  value={participantForm.movedToStudy}
+                  options={YES_NO_PNR}
+                  onChange={(v) => u('movedToStudy', v)}
+                />
+                <ChoiceField
+                  label="¿Es la primera persona de su familia (madre, padre) en llegar a la universidad?"
+                  value={participantForm.firstGeneration}
+                  options={YES_NO_DK_PNR}
+                  onChange={(v) => u('firstGeneration', v)}
+                />
+
+                <Separator />
+
+                <ChoiceField
+                  label="Horas a la semana que juega videojuegos"
+                  value={participantForm.videogameHoursPerWeek}
+                  options={GAME_HOURS}
+                  onChange={(v) => u('videogameHoursPerWeek', v)}
+                />
+                <ChoiceField
+                  label="¿Es diestro/a o zurdo/a? *"
+                  value={participantForm.handedness}
+                  options={HANDEDNESS}
+                  onChange={(v) => u('handedness', v)}
+                />
+                <ChoiceField
+                  label="¿Con qué mano usa el mouse? *"
+                  value={participantForm.mouseHand}
+                  options={MOUSE_HANDS}
+                  onChange={(v) => u('mouseHand', v)}
+                />
               </CardContent>
             </Card>
           )}

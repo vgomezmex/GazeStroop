@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/adminAuth';
+import { computeInterferenceMetrics } from '@/lib/stroopMetrics';
 
 export async function GET(request: NextRequest) {
   const auth = requireAdmin(request);
@@ -20,12 +21,28 @@ export async function GET(request: NextRequest) {
         reactionTimeMs: true,
         accuracy: true,
         sessionId: true,
+        isOmission: true,
       },
     });
+
+    // BUG CORREGIDO (#4, mismo bug que en export/route.ts y useAppStore.ts):
+    // este panel de visualizaciones tenía su PROPIA copia del cálculo de
+    // interferencia (congruentRts/incongruentRts) que promediaba el RT de
+    // TODOS los ensayos congruentes/incongruentes, incluyendo los
+    // incorrectos — a diferencia del estándar Stroop (solo correctos).
+    // Era la 7ma copia independiente de esta lógica encontrada en el
+    // proyecto. Ahora usa la misma función compartida que todas las demás.
+    let anticipatoryThreshold = 200;
+    try {
+      const cfg = await db.experimentConfig.findUnique({ where: { key: 'anticipatoryRtThresholdMs' } });
+      if (cfg) anticipatoryThreshold = parseInt(cfg.value) || 200;
+    } catch { /* use default */ }
 
     // Average RT per condition
     const rtByCondition: Record<string, { avg: number; count: number }> = {};
     for (const t of trialsRt) {
+      // v32: RT promedio por condición solo con ensayos CORRECTOS.
+      if (t.accuracy !== 'correct') continue;
       if (!rtByCondition[t.condition]) {
         rtByCondition[t.condition] = { avg: 0, count: 0 };
       }
@@ -128,22 +145,15 @@ export async function GET(request: NextRequest) {
 
     for (const sid of sessionIds) {
       const sessionTrials = trialsRt.filter((t) => t.sessionId === sid);
-      const congruentRts = sessionTrials
-        .filter((t) => t.congruency === 'congruent' && t.reactionTimeMs)
-        .map((t) => t.reactionTimeMs!);
-      const incongruentRts = sessionTrials
-        .filter((t) => t.congruency === 'incongruent' && t.reactionTimeMs)
-        .map((t) => t.reactionTimeMs!);
+      const { cMeanRt, iMeanRt, interferenceStroop } = computeInterferenceMetrics(
+        sessionTrials,
+        anticipatoryThreshold
+      );
 
-      if (congruentRts.length > 0 && incongruentRts.length > 0) {
-        const meanCongruent =
-          congruentRts.reduce((a, b) => a + b, 0) / congruentRts.length;
-        const meanIncongruent =
-          incongruentRts.reduce((a, b) => a + b, 0) / incongruentRts.length;
+      if (cMeanRt > 0 && iMeanRt > 0) {
         interferencePerSession.push({
           sessionId: sid,
-          interferenceIndex:
-            Math.round((meanIncongruent - meanCongruent) * 100) / 100,
+          interferenceIndex: Math.round(interferenceStroop * 100) / 100,
         });
       }
     }

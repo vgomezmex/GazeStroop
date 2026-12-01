@@ -1,5 +1,7 @@
 'use client'
 
+import { InterferencePanel } from '@/components/shared/InterferencePanel'
+import type { InterferenceSummary } from '@/lib/stroopMetrics'
 import { useEffect, useState } from 'react'
 import {
   Dialog,
@@ -66,6 +68,7 @@ interface SessionDetailData {
     interferenceIndex: number
     relativeInterference: number
     accuracyCost: number
+    summary?: InterferenceSummary
   }
   nasaTlx: {
     mentalDemand: number | null
@@ -81,6 +84,23 @@ interface SessionDetailData {
     validTrials: number
     excludedTrials: number
     dataQualityPercent: number
+  }
+  // Validez REAL de la señal ocular (mirada/pupila) — distinta de
+  // dataQuality de arriba, que es puramente conductual (ensayos
+  // correctos/omisión). Antes no se mostraba en ningún lado del panel.
+  eyeTrackingValidity: {
+    eyetracking_total_samples: number
+    gaze_valid_samples: number
+    gaze_validity_pct: number
+    gaze_invalid_pct: number
+    fixation_validity_pct: number
+    tracking_validity_pct: number
+    pupil_pixel_valid_samples: number
+    pupil_pixel_validity_pct: number
+    pupil_pixel_invalid_pct: number
+    pupil_physical_valid_samples: number
+    pupil_physical_validity_pct: number
+    pupil_physical_invalid_pct: number
   }
   postEval: {
     difficultyPerceived: number | null
@@ -525,44 +545,14 @@ export default function SessionDetailDialog({
               <h3 className="text-sm font-semibold text-neutral-700 mb-3">Índice de Interferencia</h3>
               <Card className="border-neutral-200 shadow-sm">
                 <CardContent className="p-4 space-y-3">
-                  <p className="text-xs text-muted-foreground">
-                    Índice de Interferencia = RT(incongruente) − RT(congruente)
-                  </p>
-                  <div className="flex flex-wrap items-center gap-6">
-                    <div>
-                      <span className="text-2xl font-bold text-emerald-600">
-                        {data.interference.interferenceIndex >= 0 ? '+' : ''}{data.interference.interferenceIndex.toFixed(0)} ms
-                      </span>
-                      <p className="text-xs text-neutral-400">Interferencia Stroop</p>
-                    </div>
-                    <div>
-                      <span className="text-xl font-bold text-amber-600">
-                        {data.interference.relativeInterference >= 0 ? '+' : ''}{data.interference.relativeInterference.toFixed(1)}%
-                      </span>
-                      <p className="text-xs text-neutral-400">Interferencia relativa</p>
-                    </div>
-                    <div>
-                      <span className="text-xl font-bold text-cyan-600">
-                        {data.interference.accuracyCost >= 0 ? '+' : ''}{data.interference.accuracyCost.toFixed(1)} pp
-                      </span>
-                      <p className="text-xs text-neutral-400">Costo de precisión</p>
-                    </div>
-                  </div>
-                  {data.interference.interferenceIndex > 0 ? (
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-sm text-emerald-700">
-                      <span className="font-semibold">Efecto Stroop esperado.</span>{' '}
-                      Los ensayos incongruentes requirieron más tiempo de respuesta que los congruentes.
-                    </div>
-                  ) : data.interference.interferenceIndex === 0 ? (
-                    <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-700">
-                      <span className="font-semibold">Sin interferencia detectada.</span>{' '}
-                      No se observó diferencia entre condiciones.
-                    </div>
+                  {data.interference.summary ? (
+                    <InterferencePanel
+                      interference={data.interference.summary}
+                      accuracyCost={data.interference.accuracyCost}
+                      compact
+                    />
                   ) : (
-                    <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-sm text-rose-700">
-                      <span className="font-semibold">Patrón atípico.</span>{' '}
-                      Los ensayos congruentes fueron más lentos que los incongruentes.
-                    </div>
+                    <p className="text-sm text-neutral-500">Sin datos de interferencia.</p>
                   )}
                 </CardContent>
               </Card>
@@ -613,11 +603,19 @@ export default function SessionDetailDialog({
 
             <Separator />
 
-            {/* ---- Data Quality ---- */}
+            {/* ---- Calidad conductual (ensayos) ----
+                BUG CORREGIDO (observación real de campo, Dr. Jarillo): esta
+                sección se llamaba "Calidad de Datos" con un ícono de ojo,
+                dando a entender que medía la señal ocular — pero
+                dataQualityPercent es puramente conductual (ensayos
+                correctos/sin omisión). En una sesión real con 99.5% aquí,
+                la mirada solo fue válida 24.27% del tiempo (ver sección de
+                abajo). Se renombra para que quede claro qué mide, y se
+                quita el ícono de ojo (ahora en la sección correcta). */}
             <section>
               <h3 className="text-sm font-semibold text-neutral-700 mb-3 flex items-center gap-2">
-                <Eye className="w-4 h-4" />
-                Calidad de Datos
+                <BarChart3 className="w-4 h-4" />
+                Calidad conductual (ensayos)
               </h3>
               <Card className="border-neutral-200 shadow-sm">
                 <CardContent className="p-4">
@@ -632,12 +630,12 @@ export default function SessionDetailDialog({
                       )}
                     </div>
                     <div>
-                      <p className="text-xs text-neutral-400">Datos válidos</p>
+                      <p className="text-xs text-neutral-400">Ensayos respondidos sin error</p>
                       <p className="text-sm font-semibold text-emerald-600">
                         {data.dataQuality.dataQualityPercent.toFixed(1)}%
                       </p>
                       <p className="text-xs text-neutral-500">
-                        {data.dataQuality.validTrials} de {data.dataQuality.totalTrials} ensayos
+                        {data.dataQuality.validTrials} de {data.dataQuality.totalTrials} ensayos — NO mide señal ocular
                       </p>
                     </div>
                     <div>
@@ -647,6 +645,63 @@ export default function SessionDetailDialog({
                       </p>
                     </div>
                   </div>
+                </CardContent>
+              </Card>
+            </section>
+
+            <Separator />
+
+            {/* ---- Validez REAL de la señal ocular (mirada/pupila) ----
+                AGREGADO (observación real de campo, Dr. Jarillo): antes
+                este número no se veía en ningún lado del panel — solo
+                existía en el CSV de QC aparte. Ahora vive aquí, junto a la
+                calidad conductual, para que las dos lecturas se puedan
+                comparar de un vistazo. */}
+            <section>
+              <h3 className="text-sm font-semibold text-neutral-700 mb-3 flex items-center gap-2">
+                <Eye className="w-4 h-4" />
+                Validez de la señal ocular
+              </h3>
+              <Card className="border-neutral-200 shadow-sm">
+                <CardContent className="p-4">
+                  {data.eyeTrackingValidity.eyetracking_total_samples === 0 ? (
+                    <p className="text-sm text-neutral-500">
+                      No se registraron muestras de eye tracking en esta sesión.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                      <div>
+                        <p className="text-xs text-neutral-400">Seguimiento de la mirada</p>
+                        <p className={`text-sm font-semibold ${data.eyeTrackingValidity.tracking_validity_pct < 50 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                          {data.eyeTrackingValidity.tracking_validity_pct.toFixed(1)}%
+                        </p>
+                        <p className="text-xs text-neutral-500">
+                          el tracker supo dónde miraba (calidad real de la señal)
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-neutral-400">Fijaciones válidas</p>
+                        <p className="text-sm font-semibold text-neutral-700">
+                          {data.eyeTrackingValidity.fixation_validity_pct.toFixed(1)}%
+                        </p>
+                        <p className="text-xs text-neutral-500">
+                          {data.eyeTrackingValidity.gaze_valid_samples} de {data.eyeTrackingValidity.eyetracking_total_samples} muestras; es normal que ronde 80%, los movimientos sacádicos no cuentan
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-neutral-400">Pupila en píxeles válida</p>
+                        <p className={`text-sm font-semibold ${data.eyeTrackingValidity.pupil_pixel_validity_pct < 50 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                          {data.eyeTrackingValidity.pupil_pixel_validity_pct.toFixed(1)}%
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-neutral-400">Pupila física (mm) válida</p>
+                        <p className={`text-sm font-semibold ${data.eyeTrackingValidity.pupil_physical_validity_pct < 50 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                          {data.eyeTrackingValidity.pupil_physical_validity_pct.toFixed(1)}%
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             </section>

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { useAppStore } from '@/stores/useAppStore'
+import { optionAreaStyles } from '@/lib/optionLayout'
 import { PRACTICE_CONFIG, STROOP_COLORS, PRACTICE_COLORS, type TrialData, type StroopColorName, type RoiPosition } from '@/types/experiment'
 
 // Los ensayos de práctica usan PRACTICE_COLORS (Rosa/Naranja/Morado/Negro),
@@ -185,6 +186,7 @@ function PracticeTrialView({
   totalTrials: number
   onAdvance: () => void
 }) {
+  const optionArea = optionAreaStyles(useAppStore((s) => s.config))
   const advancePracticeTrial = useAppStore((s) => s.advancePracticeTrial)
   const advancePracticeBlock = useAppStore((s) => s.advancePracticeBlock)
 
@@ -327,8 +329,8 @@ function PracticeTrialView({
         )}
 
         {/* Options area — un poco más grandes (Requisitos v7) */}
-        <div className="w-full max-w-md">
-          <div className="relative min-h-[24vh]">
+        <div className="w-full" style={optionArea.outer}>
+          <div className="relative" style={optionArea.inner}>
           {trial.stimulus.options.map((option) => {
             const positionStyles: Record<string, string> = {
               'top-left': 'top-0 left-0',

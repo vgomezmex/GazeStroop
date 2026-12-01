@@ -2,13 +2,14 @@
 
 import { useAppStore } from '@/stores/useAppStore'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { InterferencePanel } from '@/components/shared/InterferencePanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import { Separator } from '@/components/ui/separator'
-import { BarChart3, Eye, Brain, FileDown, Home } from 'lucide-react'
+import { BarChart3, Brain, FileDown, Home } from 'lucide-react'
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   RadarChart, Radar, PolarGrid, PolarAngleAxis, Legend, CartesianGrid, Cell,
@@ -124,18 +125,16 @@ export default function ResultsReport() {
     fill: CONDITION_COLORS[s.condition] || '#888',
   }))
 
-  const congruentBlocks = summaries.filter(s => s.congruency === 'congruent')
-  const incongruentBlocks = summaries.filter(s => s.congruency === 'incongruent')
-  const congruentMeanRt = congruentBlocks.length > 0
-    ? congruentBlocks.reduce((a, b) => a + b.rtMean, 0) / congruentBlocks.length
-    : 0
-  const incongruentMeanRt = incongruentBlocks.length > 0
-    ? incongruentBlocks.reduce((a, b) => a + b.rtMean, 0) / incongruentBlocks.length
-    : 0
-
+  // v34: la comparación usa las pruebas por separado (antes se mezclaban
+  // WORD y COLOR como "congruente" y COLOR, siempre más lento, distorsionaba
+  // la comparación).
+  const itf = results.interference
   const comparisonData = [
-    { name: 'Congruente', RT: Math.round(congruentMeanRt), fill: '#10b981' },
-    { name: 'Incongruente', RT: Math.round(incongruentMeanRt), fill: '#f43f5e' },
+    ...(itf.neutralMeanRt > 0 ? [{ name: 'Neutral', RT: Math.round(itf.neutralMeanRt), fill: '#64748b' }] : []),
+    ...(itf.wordMeanRt > 0 ? [{ name: 'Palabra', RT: Math.round(itf.wordMeanRt), fill: '#10b981' }] : []),
+    ...(itf.colorMeanRt > 0 ? [{ name: 'Color', RT: Math.round(itf.colorMeanRt), fill: '#0ea5e9' }] : []),
+    ...(itf.stroopMeanRt > 0 ? [{ name: 'Stroop', RT: Math.round(itf.stroopMeanRt), fill: '#f43f5e' }] : []),
+    ...(itf.reverseMeanRt > 0 ? [{ name: 'Stroop inverso', RT: Math.round(itf.reverseMeanRt), fill: '#f97316' }] : []),
   ]
 
   // NASA-TLX radar data
@@ -255,57 +254,7 @@ export default function ResultsReport() {
           <h2 className="text-lg font-semibold text-neutral-700 mb-4">Índice de Interferencia</h2>
           <Card className="border-neutral-200 bg-white shadow-sm">
             <CardContent className="p-6 md:p-8 space-y-4">
-              <div className="flex flex-col md:flex-row md:items-center gap-4">
-                <div className="flex-1 space-y-2">
-                  <p className="text-sm text-neutral-500">
-                    Índice de Interferencia = RT(incongruente) − RT(congruente)
-                  </p>
-                  <div className="flex items-baseline gap-4">
-                    <div>
-                      <span className="text-3xl md:text-4xl font-bold text-emerald-600">
-                        {results.interferenceIndex >= 0 ? '+' : ''}{results.interferenceIndex.toFixed(0)} ms
-                      </span>
-                      <p className="text-xs text-neutral-400 mt-1">Interferencia Stroop</p>
-                    </div>
-                    <div>
-                      <span className="text-2xl md:text-3xl font-bold text-amber-600">
-                        {results.relativeInterference >= 0 ? '+' : ''}{results.relativeInterference.toFixed(1)}%
-                      </span>
-                      <p className="text-xs text-neutral-400 mt-1">Interferencia relativa</p>
-                    </div>
-                    <div>
-                      <span className="text-2xl md:text-3xl font-bold text-cyan-600">
-                        {results.accuracyCost >= 0 ? '+' : ''}{results.accuracyCost.toFixed(1)} pp
-                      </span>
-                      <p className="text-xs text-neutral-400 mt-1">Costo de precisión</p>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex-1">
-                  {results.interferenceIndex > 0 ? (
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4">
-                      <p className="text-sm text-emerald-700">
-                        <span className="font-semibold">Efecto Stroop esperado.</span>{' '}
-                        Los ensayos incongruentes requirieron más tiempo de respuesta que los congruentes, lo cual indica interferencia semántica y es consistente con la literatura neuropsicológica.
-                      </p>
-                    </div>
-                  ) : results.interferenceIndex === 0 ? (
-                    <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-                      <p className="text-sm text-amber-700">
-                        <span className="font-semibold">Sin interferencia detectada.</span>{' '}
-                        No se observó diferencia entre condiciones. Puede deberse a la práctica o a características individuales del participante.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="bg-rose-50 border border-rose-200 rounded-lg p-4">
-                      <p className="text-sm text-rose-700">
-                        <span className="font-semibold">Patrón atípico.</span>{' '}
-                        Los ensayos congruentes fueron más lentos que los incongruentes. Verificar la calidad de los datos y el cumplimiento de instrucciones.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
+              <InterferencePanel interference={itf} accuracyCost={results.accuracyCost} />
             </CardContent>
           </Card>
         </section>
@@ -378,11 +327,18 @@ export default function ResultsReport() {
 
         <Separator />
 
-        {/* Section 5: Data quality */}
-        <section aria-label="Calidad de datos">
+        {/* Section 5: Data quality.
+            BUG CORREGIDO (observación real de campo, Dr. Jarillo): esta
+            sección se llamaba "Calidad de Datos" con un ícono de ojo, pero
+            dataQualityPercent es puramente conductual (ensayos
+            correctos/sin omisión) — no mide la señal ocular (mirada/
+            pupila) en absoluto. Se renombra para que quede claro qué mide
+            este número; la validez real de la señal ocular vive en el
+            panel del investigador, no en este reporte del participante. */}
+        <section aria-label="Calidad conductual">
           <h2 className="text-lg font-semibold text-neutral-700 mb-4 flex items-center gap-2">
-            <Eye className="w-5 h-5" />
-            Calidad de Datos
+            <BarChart3 className="w-5 h-5" />
+            Calidad Conductual
           </h2>
           <Card className="border-neutral-200 bg-white shadow-sm">
             <CardContent className="p-4 md:p-6">
@@ -397,7 +353,7 @@ export default function ResultsReport() {
                   )}
                 </div>
                 <div className="space-y-1">
-                  <p className="text-xs text-neutral-400">Datos válidos</p>
+                  <p className="text-xs text-neutral-400">Ensayos respondidos sin error</p>
                   <p className="text-lg font-semibold text-emerald-600">
                     {results.dataQuality.dataQualityPercent.toFixed(1)}%
                   </p>

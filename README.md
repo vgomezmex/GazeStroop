@@ -12,13 +12,17 @@ GazeStroop administers a computerized Stroop paradigm and records, synchronized 
 
 ## Features
 
-- **Complete session protocol (10 steps):** informed consent (versioned), pre-test questionnaire (sections A–F), 5-point eye-tracker calibration, practice with its own color palette, 10 s pupil baseline, experimental blocks, NASA-TLX, post-task sections J/K/L and a session report.
+- **Complete session protocol (10 steps):** informed consent (versioned), pre-test questionnaire (sections A–G, with non-blocking coherence warnings), 5-point eye-tracker calibration, task instructions with one example per block, optional practice with its own color palette, 10 s pupil baseline, experimental blocks, NASA-TLX, post-task sections J/K/L and a session report.
+- **Live detection monitor (v1.1):** a separate read-only window for the researcher's screen shows a green/amber/red indicator of eye detection (LPV/RPV) over a 2 s moving window, ignoring blinks.
 - **Five Stroop conditions:** Neutral (`XXXX`), Word, Reverse Stroop, Color and Stroop. Block order, trials per block (4–48), exposure time, inter-trial interval and instruction time are configurable.
 - **Balanced trials:** congruent/neutral blocks assign N/4 trials to each color; incongruent blocks distribute trials evenly over the 12 non-matching word–ink pairs; option positions are randomized.
 - **Eye tracking per trial:** every gaze, fixation, pupil and blink sample is stored with its session, trial and phase (`trial` / `baseline`). Pupil diameter in mm and px, BPOG/FPOG, camera-image data and blinks are kept raw.
-- **Behavioral metrics:** reaction time (via `performance.now()`), accuracy, errors, omissions, anticipatory responses, per-block mean/median/SD/CV, Stroop interference, relative interference and accuracy cost.
+- **Behavioral metrics:** reaction time (via `performance.now()`), accuracy, errors, omissions, anticipatory responses, per-block mean/median/SD/CV, and two clean interference contrasts: Stroop − Neutral and Reverse Stroop − Word (Color Test is reported separately), plus accuracy cost.
+- **Mouse tracking (v1.1):** cursor start position, initiation and movement times, distance and full trajectory for every response (invisible to the participant).
+- **Signal quality (v1.1):** gaze tracking validity (BPOG), fixation validity (FPOG), pupil detection (LPV/RPV), blinks and detection losses derived from the raw samples.
 - **Administration panel:** researchers, sessions (detail report, exclusion), protocol configuration, visualizations, exports and audit log, protected with HMAC-signed session tokens.
-- **Exports:** raw per-participant CSV (sample level), statistical CSV (trial level), complete CSV (participant level), session report, four ML-ready tables (subject context, block level, condition summary, quality control) and Excel/JSON.
+- **Exports:** raw per-participant CSV (sample level), statistical CSV (trial level), complete CSV (participant level), session report, six ML-ready tables (subject context, block level, condition summary, quality control, blinks and mouse) and Excel/JSON.
+- **Robust saving (v1.1):** eye-tracking capture starts at stimulus onset and every response is stored as soon as it happens, so interrupted sessions keep their data.
 - **Mock mode:** `gazepoint-bridge --mock` streams a synthetic 60 Hz signal (flagged `simulated: true`) to develop and test without hardware.
 
 ![Session flow](docs/img/session-flow.png)
@@ -42,11 +46,16 @@ npm install
 # 1. Environment variables
 cp .env.example .env          # then edit ADMIN_SESSION_SECRET
 
-# 2. Create the SQLite database
-npx prisma db push
+# 2. Create the SQLite database and seed the initial data
+npm run setup
+#    -> prints the administrator access code (random, shown once).
+#       To choose it yourself: ADMIN_INITIAL_CODE=MY-CODE npm run setup
 
-# 3. Create the first administrator (access code + name)
+# Optional: create another administrator later
 node scripts/create-admin.mjs MY-ADMIN-CODE "Lab administrator"
+
+# Diagnose the installation (env, database, administrators)
+npm run check
 ```
 
 ### Run
@@ -82,7 +91,8 @@ GP3 (USB) → Gazepoint Control → TCP 127.0.0.1:4242 → gazepoint-bridge → 
    npm start          # real device
    # npm run mock     # synthetic signal, no hardware needed
    ```
-3. In **Admin panel → Configuration → Eye Tracker**, check the bridge URL (`ws://127.0.0.1:4243`), the physical screen width (cm) and the viewing distance (cm). The last two are used to convert the calibration error to degrees of visual angle.
+3. In **Admin panel → Configuration → Eye Tracker**, check the bridge URL (`ws://127.0.0.1:4243`), the physical screen width (cm) and the viewing distance (cm). The last two are used to convert the calibration error to degrees of visual angle and are stored with each session.
+4. During calibration, click **"Abrir monitor de detección"** and drag the monitor window to the researcher's screen. If it turns red, ask the participant to reposition.
 
 All OpenGaze attribute names are mapped in a single table (`FIELD_MAP` in `gazepoint-bridge/bridge.mjs`); see [`gazepoint-bridge/README.md`](gazepoint-bridge/README.md) for details and troubleshooting.
 
@@ -90,7 +100,7 @@ All OpenGaze attribute names are mapped in a single table (`FIELD_MAP` in `gazep
 
 1. On the home screen, select the researcher and press **Iniciar Sesión** (a participant code is generated automatically if left empty).
 2. The participant reads and accepts the consent, completes the pre-test form, and the researcher runs the **calibration** (success requires the 5 points validated by Gazepoint).
-3. Practice → pupil baseline → experimental blocks → NASA-TLX → sections J, K and L.
+3. Instructions → practice (optional) → pupil baseline → experimental blocks → NASA-TLX → sections J, K and L.
 4. The session report is shown at the end and remains available in **Admin panel → Sessions**.
 
 Fill in the consent fields (study, researcher, institution, contact and ethics approval number) in **Admin panel → Configuration** before the first real session.
@@ -111,16 +121,19 @@ Data model: `Participant → Session → Trial → EyeTrackingSample` (+ `Calibr
 ## Data protection
 
 - Never commit `.env` or the database file (`db/*.db`): the database contains participant data. Both are excluded in `.gitignore`.
-- Participants are identified by alphanumeric study codes; exports can be anonymized.
+- Participants are identified by alphanumeric study codes. Aggregated exports omit personal data; the name and municipality of origin only appear in the "complete" CSV.
+- Section G includes optional, potentially sensitive sociocultural items (e.g. indigenous self-identification); review them with your ethics committee.
 
 ## Project structure
 
 ```
 gazepoint-bridge/     Node.js relay: OpenGaze TCP → WebSocket (real and --mock modes)
 prisma/               Database schema (SQLite)
-scripts/              Build helper and create-admin script
+scripts/              setup, check-install, start-prod, build helper and create-admin
 src/app/api/          REST endpoints (participant, trial, eye tracking, session, admin)
 src/components/       Experiment screens and administration panel
+src/app/monitor/      Live detection monitor (read-only window)
+src/lib/              Shared metrics: interference, tracking quality, blinks, mouse
 src/hooks/            useEyeTracker (WebSocket client, batching, calibration)
 src/stores/           Session state machine (Zustand) and trial generation
 src/types/            Conditions, colors and data types

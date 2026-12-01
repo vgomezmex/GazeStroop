@@ -169,12 +169,20 @@ export default function ConsentForm() {
                   ))}
                 </div>
                 <p className="mt-3">
-                  Antes de las pruebas experimentales, se realizará una breve
-                  práctica para familiarizarse con la tarea. Durante toda la
+                  {config.practiceEnabled
+                    ? 'Antes de las pruebas experimentales, se realizará una breve práctica para familiarizarse con la tarea. '
+                    : ''}
+                  Durante toda la
                   sesión se registrará su mirada mediante un eye tracker tipo
-                  Gazepoint GP3. La duración total estimada es de
+                  Gazepoint GP3, así como sus respuestas, sus tiempos de
+                  reacción y el movimiento del cursor del mouse durante cada
+                  ensayo. También se le pedirán datos académicos y
+                  socioculturales (carrera, lengua, comunidad de origen y
+                  similares); algunos pueden considerarse sensibles, son
+                  voluntarios y puede responder «Prefiero no responder» o
+                  dejarlos en blanco. La duración total estimada es de
                   aproximadamente <strong>20 minutos</strong>, incluyendo
-                  calibración, práctica y los {blockDescriptions.length} bloques experimentales.
+                  calibración, {config.practiceEnabled ? 'práctica y ' : ''}los {blockDescriptions.length} bloques experimentales.
                 </p>
               </section>
 
@@ -257,7 +265,7 @@ export default function ConsentForm() {
                     <span className="shrink-0 mt-0.5 w-1.5 h-1.5 rounded-full bg-neutral-400" />
                     <p>
                       <strong>Almacenamiento seguro:</strong> Los datos se
-                      almacenarán en un servidor seguro con acceso restringido
+                      almacenarán en el equipo del estudio, con acceso restringido
                       únicamente al equipo de investigación.
                     </p>
                   </div>
@@ -275,8 +283,8 @@ export default function ConsentForm() {
                     <span className="shrink-0 mt-0.5 w-1.5 h-1.5 rounded-full bg-neutral-400" />
                     <p>
                       Los datos de eye tracking (puntos de mirada y diámetro
-                      pupilar) se almacenarán de forma cifrada y serán
-                      utilizados exclusivamente para los fines de esta
+                      pupilar), sus respuestas, tiempos de reacción y
+                      trayectoria del mouse serán utilizados exclusivamente para los fines de esta
                       investigación.
                     </p>
                   </div>
@@ -374,7 +382,8 @@ export default function ConsentForm() {
                 className="text-sm leading-relaxed cursor-pointer"
               >
                 Acepto el registro de datos de eye tracking (mirada y
-                diámetro pupilar) como parte de esta investigación.
+                diámetro pupilar), de mis respuestas, tiempos de reacción y
+                movimientos del mouse como parte de esta investigación.
               </Label>
             </div>
           </div>

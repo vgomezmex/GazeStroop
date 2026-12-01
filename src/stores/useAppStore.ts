@@ -19,6 +19,9 @@ import {
   AVAILABLE_BLOCKS,
   DEFAULT_BLOCK_ORDER,
 } from '@/types/experiment'
+import { EMPTY_DEMOGRAPHICS } from '@/lib/demographics'
+import type { MouseSummary, MousePoint } from '@/lib/mouseTracking'
+import { computeInterferenceMetrics, computeInterferenceByTest, summarizeInterference } from '@/lib/stroopMetrics'
 
 const EMPTY_PARTICIPANT: ParticipantFormData = {
   fullName: '',
@@ -46,6 +49,7 @@ const EMPTY_PARTICIPANT: ParticipantFormData = {
   exerciseLast3h: 'No',
   lastMealTime: '',
   locationComfort: 'Sí',
+  ...EMPTY_DEMOGRAPHICS,
 }
 
 // Id estable generado en el cliente para cada ensayo, independiente del id
@@ -183,7 +187,60 @@ function generateBalancedTrialsForBlock(
   }
 
   // Shuffle all blocks to randomize trial order (prevent color-order batching)
-  return shuffleArray(trials)
+  const orderedTrials = shuffleArray(trials)
+
+  // FIX (observación real de campo, Dr. Jarillo — 5/5 participantes
+  // "atípicos"): cada ensayo asigna la posición de sus 4 opciones de forma
+  // independiente, así que por puro azar (25% de probabilidad con 4
+  // posiciones) la respuesta correcta podía caer en el mismo cuadrante que
+  // en el ensayo inmediato anterior. Un participante que no suelta/mueve el
+  // mouse entre ensayos y simplemente vuelve a dar clic en el mismo lugar
+  // acierta "rápido" sin haber procesado el estímulo — contamina el RT y el
+  // efecto Stroop exactamente como describió el investigador. Se fuerza
+  // aquí que la posición de la respuesta correcta nunca coincida con la del
+  // ensayo anterior dentro del mismo bloque, sin tocar el balance de
+  // colores/congruencia ya calculado arriba (solo se remapean las 4
+  // posiciones en pantalla, nunca qué colores se muestran).
+  for (let i = 1; i < orderedTrials.length; i++) {
+    const prevPosition = orderedTrials[i - 1].stimulus.correctRoiPosition
+    if (orderedTrials[i].stimulus.correctRoiPosition === prevPosition) {
+      reshufflePositionsAvoiding(orderedTrials[i], prevPosition, positions)
+    }
+  }
+
+  return orderedTrials
+}
+
+// Reasigna las posiciones en pantalla de las opciones YA elegidas de un
+// ensayo (mismo color correcto, mismos distractores) hasta que la posición
+// de la respuesta correcta deje de coincidir con `forbidden`. No cambia
+// ningún color ni el balance experimental, solo dónde aparece cada opción.
+function reshufflePositionsAvoiding(
+  trial: TrialData,
+  forbidden: RoiPosition,
+  allPositions: RoiPosition[]
+): void {
+  const correctIdx = trial.stimulus.options.findIndex(
+    (o) => o.color === trial.stimulus.correctAnswer
+  )
+  if (correctIdx === -1) return // no debería pasar, pero por seguridad
+
+  // Con 4 posiciones distintas, la probabilidad de que una permutación
+  // aleatoria vuelva a caer en `forbidden` en ese índice es 25% por
+  // intento, así que 20 intentos dejan una probabilidad de fallo
+  // (0.25^20) completamente despreciable — no hace falta una rama de
+  // respaldo adicional.
+  let candidate = shuffleArray(allPositions)
+  let guard = 0
+  while (candidate[correctIdx] === forbidden && guard < 20) {
+    candidate = shuffleArray(allPositions)
+    guard++
+  }
+
+  trial.stimulus.options.forEach((opt, idx) => {
+    opt.position = candidate[idx]
+  })
+  trial.stimulus.correctRoiPosition = candidate[correctIdx]
 }
 
 function buildTrial(
@@ -250,8 +307,8 @@ function calcBlockSummary(trials: TrialData[], condition: string, congruency: st
   const omissions = trials.filter(t => t.accuracy === 'omission' || t.accuracy === 'pending')
   const anticipatory = trials.filter(t => t.isAnticipatory)
   const responded = trials.filter(t => t.accuracy === 'correct' || t.accuracy === 'incorrect')
-  const validResponded = responded.filter(t => !t.isAnticipatory)
-  const rts = validResponded.map(t => t.reactionTimeMs!).filter(r => r != null && r > 0)
+  // v32: RT solo con ensayos CORRECTOS (sin anticipatorios), igual que en el servidor.
+  const rts = correct.filter(t => !t.isAnticipatory).map(t => t.reactionTimeMs!).filter(r => r != null && r > 0)
 
   const rtMean = rts.length > 0 ? rts.reduce((a, b) => a + b, 0) / rts.length : 0
   const sorted = [...rts].sort((a, b) => a - b)
@@ -352,7 +409,7 @@ interface AppStore {
   getCurrentBlockTrials: () => TrialData[]
   getCurrentTrial: () => TrialData | null
   setTrialRealId: (clientTempId: string, trialId: string) => void
-  recordResponse: (colorName: StroopColorName, position: RoiPosition, rtMs: number) => void
+  recordResponse: (colorName: StroopColorName, position: RoiPosition, rtMs: number, mouse?: MouseSummary | null, mousePoints?: MousePoint[] | null) => void
   recordOmission: () => void
   advanceTrial: () => void
   advanceBlock: () => void
@@ -399,6 +456,7 @@ const DEFAULT_CONFIG: ExperimentConfig = {
   blockInstructionDurationMs: 6000,
   practiceTrialsPerCondition: 2,
   practiceMinAccuracy: 0.5,
+  practiceEnabled: true,
   nasaTlxStep: 5,
   nasaTlxMethod: 'simple',
   excludeVisualDifficulty: true,
@@ -407,9 +465,11 @@ const DEFAULT_CONFIG: ExperimentConfig = {
   eyeTrackerType: 'gazepoint',
   eyeTrackerSamplingHz: 60,
   eyeTrackerBridgeUrl: process.env.NEXT_PUBLIC_EYETRACKER_BRIDGE_URL || 'ws://127.0.0.1:4243',
-  screenWidthCm: 34,
+  screenWidthCm: 52.5, // monitor de 24" del laboratorio, medido sin marco (Dr. Jarillo)
   viewingDistanceCm: 60,
-  consentVersion: '1.0',
+  optionAreaMaxWidthPx: 770, // v30: antes 448 (max-w-md)
+  optionAreaHeightVh: 34, // v30: antes 24
+  consentVersion: '1.1',
   studyName: 'Stroop Eye-Tracking',
   sampleSizeTarget: 100,
   researcherName: '',
@@ -430,7 +490,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       CALIBRATION: 'PARTICIPANT_FORM',
       INSTRUCTIONS: 'CALIBRATION',
       PRACTICE: 'INSTRUCTIONS',
-      PUPIL_BASELINE: 'PRACTICE',
+      PUPIL_BASELINE: s.config.practiceEnabled ? 'PRACTICE' : 'INSTRUCTIONS',
       NASA_TLX: 'HOME',
       POST_EXPERIMENT_J: 'NASA_TLX',
       PARTICIPANT_EXPERIENCE_K: 'POST_EXPERIMENT_J',
@@ -566,7 +626,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     })
   },
 
-  recordResponse: (colorName, position, rtMs) => {
+  recordResponse: (colorName, position, rtMs, mouse, mousePoints) => {
     set((s) => {
       const trial = s.getCurrentTrial()
       if (!trial) return s
@@ -579,6 +639,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
         accuracy: colorName === trial.stimulus.correctAnswer ? 'correct' : 'incorrect',
         isOmission: false,
         isAnticipatory,
+        mouse: mouse ?? null,
+        mousePoints: mousePoints ?? null,
       }
       const newTrials = s.experimentalTrials.map(t =>
         t === trial ? updatedTrial : t
@@ -716,18 +778,26 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return calcBlockSummary(blockTrials, block.condition, block.congruency, block.label)
     })
 
-    // Interference calculations
-    const incongruentTrials = trials.filter(t => t.congruency === 'incongruent' && t.accuracy === 'correct' && !t.isAnticipatory)
-    const congruentTrials = trials.filter(t => t.congruency === 'congruent' && t.accuracy === 'correct' && !t.isAnticipatory)
-    const incongruentMeanRt = incongruentTrials.length > 0
-      ? incongruentTrials.reduce((a, t) => a + (t.reactionTimeMs || 0), 0) / incongruentTrials.length
-      : 0
-    const congruentMeanRt = congruentTrials.length > 0
-      ? congruentTrials.reduce((a, t) => a + (t.reactionTimeMs || 0), 0) / congruentTrials.length
-      : 0
+    // Interference calculations.
+    // Esta cuenta ya era (y sigue siendo) solo con ensayos CORRECTOS — es
+    // la referencia que se usó para corregir las 5 copias del servidor que
+    // promediaban correctos E incorrectos y producían un número distinto
+    // al de este reporte (ver src/lib/stroopMetrics.ts para el detalle
+    // completo del bug). Se cambia a llamar la función compartida solo
+    // para que quede una única fuente de verdad hacia adelante — el
+    // resultado numérico no cambia. accuracyCost se deja tal cual estaba
+    // (no es el cálculo que se reportó como inconsistente, y su criterio
+    // de inclusión de omisiones ya difería del servidor desde antes de
+    // este fix — tocarlo es una decisión aparte).
+    const { cMeanRt: congruentMeanRt, iMeanRt: incongruentMeanRt, interferenceStroop: interferenceIndex, interferenceRelative: relativeInterference } =
+      computeInterferenceMetrics(trials, s.config.anticipatoryRtThresholdMs ?? 200)
 
-    const interferenceIndex = incongruentMeanRt - congruentMeanRt
-    const relativeInterference = congruentMeanRt > 0 ? ((incongruentMeanRt - congruentMeanRt) / congruentMeanRt) * 100 : 0
+    // v34: lo que se MUESTRA en pantalla usa la interferencia por prueba
+    // (incongruente vs WORD), no el índice mezclado de arriba.
+    const interference = summarizeInterference(
+      computeInterferenceByTest(trials, s.config.anticipatoryRtThresholdMs ?? 200),
+      { interferenceStroop: interferenceIndex, interferenceRelative: relativeInterference }
+    )
 
     const congruentAcc = trials.filter(t => t.congruency === 'congruent').length > 0
       ? trials.filter(t => t.congruency === 'congruent' && t.accuracy === 'correct').length /
@@ -745,6 +815,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       blockSummaries,
       interferenceIndex,
       relativeInterference,
+      interference,
       accuracyCost,
       nasaTlx: s.nasaTlx,
       calibration: s.calibration,

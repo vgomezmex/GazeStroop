@@ -6,7 +6,7 @@ import { useEyeTracker } from '@/hooks/useEyeTracker'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Eye, CheckCircle2, XCircle, RefreshCw, Crosshair, Wifi, WifiOff } from 'lucide-react'
+import { Eye, CheckCircle2, XCircle, RefreshCw, Crosshair, Wifi, WifiOff, ExternalLink } from 'lucide-react'
 
 // Criterio de éxito de la calibración. Antes se comparaba el AVE_ERROR crudo
 // de Gazepoint (unidad NO documentada por el fabricante — su propio manual
@@ -100,6 +100,8 @@ export default function CalibrationScreen() {
         status: 'failed',
         errorDeg: null,
         timestamp: new Date().toISOString(),
+        screenWidthCm: config.screenWidthCm,
+        viewingDistanceCm: config.viewingDistanceCm,
       })
       return
     }
@@ -126,12 +128,23 @@ export default function CalibrationScreen() {
       status: success ? 'success' : 'failed',
       errorDeg: averageErrorDeg,
       timestamp: new Date().toISOString(),
+      screenWidthCm: config.screenWidthCm,
+      viewingDistanceCm: config.viewingDistanceCm,
     })
   }, [runCalibration, persistPoints, setCalibration, config.screenWidthCm, config.viewingDistanceCm])
 
   const handleRecalibrate = () => {
-    setCalibration({ status: 'pending', errorDeg: null, timestamp: null })
+    setCalibration({ status: 'pending', errorDeg: null, timestamp: null, screenWidthCm: null, viewingDistanceCm: null })
     setPointResults([])
+  }
+
+  // Abre el monitor de detección ocular en una ventana independiente que el
+  // investigador puede arrastrar a otro monitor. Usa un nombre fijo, así
+  // que si ya estaba abierta solo se vuelve a enfocar en lugar de duplicarse.
+  const openDetectionMonitor = () => {
+    const url = `/monitor?bridge=${encodeURIComponent(config.eyeTrackerBridgeUrl)}`
+    const win = window.open(url, 'sistemeye-monitor-ocular', 'popup=yes,width=320,height=380')
+    win?.focus()
   }
 
   const handleContinue = () => {
@@ -168,6 +181,17 @@ export default function CalibrationScreen() {
             )}
           </div>
         </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={openDetectionMonitor}
+          className="border-neutral-700 bg-transparent text-neutral-300 hover:bg-neutral-800"
+        >
+          <ExternalLink className="h-4 w-4 mr-2" />
+          Abrir monitor de detección (arrastrar a otro monitor)
+        </Button>
 
         {/* Status badge */}
         <Badge
@@ -248,6 +272,19 @@ export default function CalibrationScreen() {
                 {pointResults.length > 0 && (
                   <p className="text-xs text-neutral-500">
                     {pointResults.length} punto(s) de calibración registrados.
+                  </p>
+                )}
+                {calibration.errorDeg != null && (
+                  <p className="text-xs text-neutral-400">
+                    Calculado con pantalla de {calibration.screenWidthCm ?? config.screenWidthCm} cm a{' '}
+                    {calibration.viewingDistanceCm ?? config.viewingDistanceCm} cm de distancia.
+                  </p>
+                )}
+                {config.screenWidthCm === 34 && (
+                  <p className="text-xs text-amber-400 border border-amber-500/40 rounded-md px-2 py-1">
+                    Aviso: el ancho de pantalla sigue en 34 cm (valor por defecto). Si tu pantalla
+                    mide otra cosa, este error en grados no es exacto. Ajústalo en
+                    Administración &gt; Configuración.
                   </p>
                 )}
                 <p className="text-[11px] text-neutral-600">

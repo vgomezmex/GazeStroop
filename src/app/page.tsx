@@ -42,6 +42,7 @@ const DEFAULT_CONFIG: ExperimentConfig = {
   blockInstructionDurationMs: 6000,
   practiceTrialsPerCondition: 2,
   practiceMinAccuracy: 0.5,
+  practiceEnabled: true,
   nasaTlxStep: 5,
   nasaTlxMethod: 'simple',
   excludeVisualDifficulty: true,
@@ -50,9 +51,11 @@ const DEFAULT_CONFIG: ExperimentConfig = {
   eyeTrackerType: 'gazepoint',
   eyeTrackerSamplingHz: 60,
   eyeTrackerBridgeUrl: process.env.NEXT_PUBLIC_EYETRACKER_BRIDGE_URL || 'ws://127.0.0.1:4243',
-  screenWidthCm: 34,
+  screenWidthCm: 52.5, // monitor de 24" del laboratorio, medido sin marco (Dr. Jarillo)
   viewingDistanceCm: 60,
-  consentVersion: '1.0',
+  optionAreaMaxWidthPx: 770, // v30: antes 448 (max-w-md)
+  optionAreaHeightVh: 34, // v30: antes 24
+  consentVersion: '1.1',
   studyName: 'Stroop Eye-Tracking',
   sampleSizeTarget: 100,
   researcherName: '',

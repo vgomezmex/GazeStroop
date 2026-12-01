@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { demographicColumns } from '@/lib/demographics';
 
 function generateStudyCode(): string {
   const now = Date.now();
@@ -23,6 +24,8 @@ export async function POST(request: NextRequest) {
       lastMealTime, locationComfort,
       consentVersion,
       calibrationStatus, calibrationErrorDeg, calibrationTimestamp,
+      calibrationScreenWidthCm, calibrationViewingDistCm,
+      optionAreaWidthPx, optionAreaHeightVh, practiceEnabled,
     } = body;
 
     // Generate a unique study code
@@ -65,6 +68,7 @@ export async function POST(request: NextRequest) {
           exerciseLast3h: exerciseLast3h || 'No',
           lastMealTime: lastMealTime || null,
           locationComfort: locationComfort || 'Sí',
+          ...demographicColumns(body),
           consentVersion: consentVersion || '1.0',
           consentAcceptedAt: new Date(),
         },
@@ -78,6 +82,11 @@ export async function POST(request: NextRequest) {
           calibrationStatus: calibrationStatus || 'pending',
           calibrationErrorDeg: calibrationErrorDeg != null ? Number(calibrationErrorDeg) : null,
           calibrationTimestamp: calibrationTimestamp ? new Date(calibrationTimestamp) : null,
+          calibrationScreenWidthCm: calibrationScreenWidthCm != null ? Number(calibrationScreenWidthCm) : null,
+          calibrationViewingDistCm: calibrationViewingDistCm != null ? Number(calibrationViewingDistCm) : null,
+          optionAreaWidthPx: optionAreaWidthPx != null ? Number(optionAreaWidthPx) : null,
+          optionAreaHeightVh: optionAreaHeightVh != null ? Number(optionAreaHeightVh) : null,
+          practiceEnabled: typeof practiceEnabled === 'boolean' ? practiceEnabled : null,
         },
       });
 

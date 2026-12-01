@@ -15,8 +15,14 @@ export default function InstructionsScreen() {
 
   const handleStartPractice = () => {
     initExperimentTrials()
-    initPracticeTrials(config.practiceTrialsPerCondition)
-    setAppState('PRACTICE')
+    // v33: la práctica es opcional (Administración > Configuración). Sin ella
+    // se pasa directo a la línea base pupilar; el resto del flujo no cambia.
+    if (config.practiceEnabled) {
+      initPracticeTrials(config.practiceTrialsPerCondition)
+      setAppState('PRACTICE')
+    } else {
+      setAppState('PUPIL_BASELINE')
+    }
   }
 
   return (
@@ -157,7 +163,7 @@ export default function InstructionsScreen() {
           )
         })}
 
-        {/* Start practice button */}
+        {/* Botón de inicio (práctica o directo a la línea base, según la configuración) */}
         <div className="mt-8 flex justify-center">
           <Button
             size="lg"
@@ -165,7 +171,7 @@ export default function InstructionsScreen() {
             className="bg-amber-600 hover:bg-amber-700 text-white px-8 py-3 text-base font-semibold"
           >
             <BookOpen className="mr-2 h-5 w-5" />
-            Iniciar práctica
+            {config.practiceEnabled ? 'Iniciar práctica' : 'Comenzar'}
           </Button>
         </div>
       </div>

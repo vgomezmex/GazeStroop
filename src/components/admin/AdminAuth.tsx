@@ -13,6 +13,8 @@ export default function AdminAuth() {
   const { setAdminAuth, setAppState } = useAppStore()
   const [code, setCode] = useState('')
   const [loading, setLoading] = useState(false)
+  // Mensaje fijo bajo el campo: no depende del sistema de avisos temporales.
+  const [errorMsg, setErrorMsg] = useState('')
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -22,6 +24,7 @@ export default function AdminAuth() {
     }
 
     setLoading(true)
+    setErrorMsg('')
     try {
       const res = await fetch('/api/admin/auth', {
         method: 'POST',
@@ -31,7 +34,7 @@ export default function AdminAuth() {
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
-        throw new Error(data.error || 'Código inválido')
+        throw new Error(data.error || `No se pudo iniciar sesión (error ${res.status})`)
       }
 
       const data = await res.json()
@@ -39,7 +42,12 @@ export default function AdminAuth() {
       setAppState('ADMIN_DASHBOARD')
       toast.success(`Bienvenido, ${data.name}`)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Error de autenticación')
+      const msg =
+        err instanceof TypeError
+          ? 'No se pudo contactar al servidor. Verifica que la aplicación siga en ejecución (npm start).'
+          : err instanceof Error ? err.message : 'Error de autenticación'
+      setErrorMsg(msg)
+      toast.error(msg)
     } finally {
       setLoading(false)
     }
@@ -68,10 +76,15 @@ export default function AdminAuth() {
                 type="password"
                 placeholder="Ingresa el código"
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => { setCode(e.target.value); setErrorMsg('') }}
                 disabled={loading}
                 autoComplete="off"
               />
+              {errorMsg && (
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                  {errorMsg}
+                </p>
+              )}
             </div>
 
             <Button

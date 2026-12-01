@@ -83,6 +83,9 @@ export default function ResearcherNotesL() {
         isValid: t.isValid,
         stimulusOnsetPerfNow: t.stimulusOnsetPerfNow,
         responsePerfNow: t.responsePerfNow,
+        // v35: movimiento del mouse
+        mouse: t.mouse ?? null,
+        mousePoints: t.mousePoints ?? null,
       }))
 
       const body = {
@@ -126,6 +129,8 @@ export default function ResearcherNotesL() {
         calibrationStatus: calibration.status,
         calibrationErrorDeg: calibration.errorDeg,
         calibrationTimestamp: calibration.timestamp,
+        calibrationScreenWidthCm: calibration.screenWidthCm ?? null,
+        calibrationViewingDistCm: calibration.viewingDistanceCm ?? null,
       }
 
       const res = await fetch('/api/session/complete', {

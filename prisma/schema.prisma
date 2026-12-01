@@ -54,6 +54,28 @@ model Participant {
   lastMealTime             String?
   locationComfort           String   @default("Sí")
 
+  // Sección G — Contexto académico y sociocultural (v37). Todas opcionales:
+  // sesiones anteriores a v37 quedan en null.
+  programLevel             String?
+  program                  String?
+  programOther             String?
+  semester                 String?
+  indigenousSelfId         String?
+  speaksIndigenousLanguage String?
+  indigenousLanguage       String?
+  spanishFirstLanguage     String?
+  originMunicipality       String?
+  originState              String?
+  originLocalityType       String?
+  highSchoolType           String?
+  universityEntryYear      Int?
+  worksWhileStudying       String?
+  movedToStudy             String?
+  firstGeneration          String?
+  videogameHoursPerWeek    String?
+  handedness               String?
+  mouseHand                String?
+
   // Consentimiento informado
   consentVersion           String   @default("1.0")
   consentAcceptedAt         DateTime?
@@ -81,6 +103,19 @@ model Session {
   calibrationStatus         String   @default("pending")
   calibrationErrorDeg       Float?
   calibrationTimestamp      DateTime?
+  // Bug #6: el error en grados depende del ancho físico de pantalla y la
+  // distancia de visión con que se calculó. Se guardan junto a cada sesión
+  // para que el valor sea trazable (null en sesiones anteriores a esta
+  // columna: no hay forma de saber qué dimensiones se usaron).
+  calibrationScreenWidthCm  Float?
+  calibrationViewingDistCm  Float?
+  // v30: diseño del área de opciones con que se grabó la sesión (ver
+  // src/lib/optionLayout.ts). null = sesión anterior a v30 (448 px / 24vh).
+  optionAreaWidthPx         Float?
+  optionAreaHeightVh        Float?
+  // v33: true = se hizo la etapa de práctica; false = se omitió (config.practiceEnabled
+  // al crear la sesión). null = sesión anterior a v33 (la práctica era obligatoria).
+  practiceEnabled           Boolean?
 
   // NASA-TLX (6 dimensiones 0-100)
   nasaMentalDemand         Int?
@@ -176,6 +211,27 @@ model Trial {
   responsePerfNow          Float?
   trialStartedAt           DateTime @default(now())
   trialCompletedAt          DateTime?
+
+  // v35: movimiento del mouse por ensayo (ver src/lib/mouseTracking.ts).
+  // Posiciones en px de ventana; mouseTrajectory = JSON [[ms,x,y],...].
+  mouseStartX              Float?
+  mouseStartY              Float?
+  mouseClickedX            Float?
+  mouseClickedY            Float?
+  mouseCorrectX            Float?
+  mouseCorrectY            Float?
+  mouseDistanceClickedPx   Float?
+  mouseDistanceCorrectPx   Float?
+  mouseInitiationMs        Float?
+  mouseMovementMs          Float?
+  mousePathLengthPx        Float?
+  mousePointCount          Int?
+  mouseViewportW           Int?
+  mouseViewportH           Int?
+  // v36: movimiento del cursor en los 100 ms previos al estímulo.
+  mousePreOnsetSpeedPxS    Float?
+  mouseMovingAtOnset       Boolean?
+  mouseTrajectory          String?
 
   // Eye tracking resumen por trial
   pupilDiameterMean        Float?

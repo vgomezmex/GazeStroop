@@ -1,3 +1,5 @@
+import type { InterferenceSummary } from '@/lib/stroopMetrics'
+import type { MouseSummary, MousePoint } from '@/lib/mouseTracking'
 // ============================================================
 // TIPOS CORE DEL EXPERIMENTO STROOP
 // Basado en Yamamoto et al. (2026), Frontiers in Aging Neuroscience
@@ -135,6 +137,9 @@ export interface TrialData {
   isAnticipatory: boolean
   stimulusOnsetPerfNow: number | null
   responsePerfNow: number | null
+  /** v35: resumen y trayectoria del movimiento del mouse (null si no hubo respuesta). */
+  mouse?: MouseSummary | null
+  mousePoints?: MousePoint[] | null
 }
 
 // --- Block summary (agregado por condición) ---
@@ -180,6 +185,8 @@ export interface ExperimentConfig {
   // Practice
   practiceTrialsPerCondition: number
   practiceMinAccuracy: number
+  // v33: si es false se omite la etapa de práctica (Instrucciones -> línea base pupilar).
+  practiceEnabled: boolean
   // NASA-TLX
   nasaTlxStep: number
   nasaTlxMethod: 'simple' | 'weighted'
@@ -196,6 +203,9 @@ export interface ExperimentConfig {
   // visual. Gazepoint Control NO reporta directamente el error en grados.
   screenWidthCm: number
   viewingDistanceCm: number
+  // Área de las 4 opciones de respuesta (ver src/lib/optionLayout.ts).
+  optionAreaMaxWidthPx: number
+  optionAreaHeightVh: number
   // Study info
   consentVersion: string
   studyName: string
@@ -213,6 +223,10 @@ export interface CalibrationData {
   status: 'pending' | 'in_progress' | 'success' | 'failed'
   errorDeg: number | null
   timestamp: string | null
+  // Dimensiones con las que se calculó errorDeg (bug #6). Opcionales para no
+  // romper estados previos; se llenan al terminar la calibración.
+  screenWidthCm?: number | null
+  viewingDistanceCm?: number | null
 }
 
 // --- Participante (formulario) ---
@@ -248,6 +262,26 @@ export interface ParticipantFormData {
   // Sección F
   lastMealTime: string
   locationComfort: string
+  // Sección G (v37) — contexto académico y sociocultural
+  programLevel: string
+  program: string
+  programOther: string
+  semester: string
+  indigenousSelfId: string
+  speaksIndigenousLanguage: string
+  indigenousLanguage: string
+  spanishFirstLanguage: string
+  originMunicipality: string
+  originState: string
+  originLocalityType: string
+  highSchoolType: string
+  universityEntryYear: string
+  worksWhileStudying: string
+  movedToStudy: string
+  firstGeneration: string
+  videogameHoursPerWeek: string
+  handedness: string
+  mouseHand: string
 }
 
 // --- Estados de la máquina de estados ---
@@ -282,6 +316,8 @@ export interface SessionResults {
   blockSummaries: BlockSummary[]
   interferenceIndex: number
   relativeInterference: number
+  /** v35: contrastes limpios (STROOP − NEUTRAL, REVERSE_STROOP − WORD) para mostrar en pantalla. */
+  interference: InterferenceSummary
   accuracyCost: number
   nasaTlx: NasaTlxData | null
   calibration: CalibrationData

@@ -274,6 +274,27 @@ export function useEyeTracker(bridgeUrl: string) {
     captureRef.current = { sessionId, trialId, phase }
   }, [])
 
+  // BUG CORREGIDO (observación real de campo, Dr. Jarillo): el único punto
+  // donde el llamador podía "avisar" el trialId real era volviendo a
+  // llamar startCapture(), que VACÍA el buffer (bufferRef.current = []) —
+  // así que TrialScreen esperaba a que /api/trial/start respondiera antes
+  // de llamar startCapture por primera vez, para no perder las muestras ya
+  // bufferizadas. Eso significaba que la captura arrancaba tarde en cada
+  // ensayo real (todo el tiempo de ida y vuelta de esa llamada de red),
+  // justo después de que el estímulo ya apareció en pantalla — se perdían
+  // sistemáticamente las primeras muestras de cada ensayo.
+  //
+  // Con updateCaptureTrialId, TrialScreen ahora puede llamar startCapture
+  // de inmediato (con trialId: null si aún no se conoce) y, cuando
+  // /api/trial/start responde, solo PARCHAR el trialId del capture en
+  // curso sin tocar el buffer — ninguna muestra ya capturada se pierde ni
+  // se reinicia.
+  const updateCaptureTrialId = useCallback((trialId: string) => {
+    if (captureRef.current) {
+      captureRef.current = { ...captureRef.current, trialId }
+    }
+  }, [])
+
   const stopCapture = useCallback(() => {
     flush()
     captureRef.current = null
@@ -313,5 +334,5 @@ export function useEyeTracker(bridgeUrl: string) {
     })
   }, [sendCommand])
 
-  return { connected, isMock, startCapture, stopCapture, runCalibration }
+  return { connected, isMock, startCapture, updateCaptureTrialId, stopCapture, runCalibration }
 }

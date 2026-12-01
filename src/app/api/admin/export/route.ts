@@ -2,6 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/adminAuth';
+import {
+  computeInterferenceMetrics,
+  computeInterferenceByTest,
+  selectRts,
+  postErrorFlags,
+  computeValidityMetrics,
+  type EtValiditySample,
+  type ValidityMetrics,
+  type TestInterferenceMetrics,
+} from '@/lib/stroopMetrics';
+import { detectBlinks, type BlinkMetrics } from '@/lib/blinks';
+import { demographicHeaders, demographicValues } from '@/lib/demographics';
 
 const PERSONAL_FIELDS = [
   'fullName', 'age', 'sex', 'education', 'computerHoursPerDay',
@@ -10,6 +22,8 @@ const PERSONAL_FIELDS = [
   'stateFatigue', 'stateStress', 'stateSleepiness', 'stateMotivation', 'stateConcentration',
   'caffeineLast3h', 'caffeineType', 'caffeineAmount', 'caffeineTime',
   'alcoholLast12h', 'exerciseLast3h', 'lastMealTime', 'locationComfort',
+  // v37: el municipio de origen puede identificar a la persona.
+  'originMunicipality',
 ] as const;
 
 function stripPersonal<T extends Record<string, unknown>>(
@@ -185,9 +199,29 @@ async function generateIndividualCsv(sessionId: string): Promise<string> {
     // --- Columnas adicionales pedidas por el tester ---
     'Tipo_exp', 'Tipo_prueba', 'Ensayo', 'Error', 'Omision', 'RT', 'Sexo', 'Usa_lentes', 'Enfermedad_vista',
     'Respuesta_correcta', 'Respuesta_participante', 'TimeStamp',
+    // v32: 1 si este ensayo viene inmediatamente después de un error (mismo
+    // bloque). Para analizar post-error slowing; 0 en línea base.
+    'Post_error',
+    // v35: movimiento del mouse del ensayo (ver src/lib/mouseTracking.ts).
+    // Mouse_inicio_ms = del estímulo al primer movimiento del cursor;
+    // Mouse_mov_ms = del primer movimiento al clic; distancia en px de
+    // ventana del cursor (al aparecer el estímulo) a la opción correcta;
+    // trayectoria = longitud recorrida. Vacío en línea base y omisiones.
+    'Mouse_inicio_ms', 'Mouse_mov_ms', 'Mouse_dist_correcta_px', 'Mouse_trayectoria_px',
+    // v36: 1 = el cursor ya se movía en los 100 ms previos al estímulo (la
+    // iniciación no es confiable en ese ensayo); 0 = quieto; vacío = no se sabe.
+    'Mouse_en_movimiento_al_inicio', 'Mouse_vel_previa_px_s',
+    // v37: contexto académico y sociocultural (se repite en cada fila).
+    ...demographicHeaders(false),
   ];
 
   const lines: string[] = [headers.map(escapeCsv).join(',')];
+
+  const postErrorByTrialId = new Map<string, boolean>();
+  {
+    const flags = postErrorFlags(session.trials);
+    session.trials.forEach((t, i) => postErrorByTrialId.set(t.id, flags[i]));
+  }
 
   // Todas las muestras reales de la sesión, en orden cronológico, tanto de
   // la línea base pupilar (sin ensayo) como de los ensayos experimentales.
@@ -276,6 +310,14 @@ async function generateIndividualCsv(sessionId: string): Promise<string> {
       trial?.correctAnswer ?? '',
       trial?.participantResponse ?? '',
       s.timestampSystem ?? '',
+      trial && s.trialId && postErrorByTrialId.get(s.trialId) ? 1 : 0,
+      trial?.mouseInitiationMs ?? '',
+      trial?.mouseMovementMs ?? '',
+      trial?.mouseDistanceCorrectPx ?? '',
+      trial?.mousePathLengthPx ?? '',
+      trial?.mouseMovingAtOnset == null ? '' : trial.mouseMovingAtOnset ? 1 : 0,
+      trial?.mousePreOnsetSpeedPxS ?? '',
+      ...demographicValues(p, false),
     ];
     lines.push(row.map((v) => escapeCsv(String(v))).join(','));
   }
@@ -387,6 +429,11 @@ async function generateStatisticalCsv(subjectIdsFilter?: string | null): Promise
     'investigador_movimiento_cabeza', 'investigador_problemas_tracking',
     'investigador_calib_estable', 'investigador_interrupciones',
     'investigador_sigio_instrucciones', 'excluido_analisis', 'razon_exclusion',
+    // v32: RT del bloque con TODOS los ensayos respondidos (los rt_*_bloque de
+    // arriba son solo con ensayos correctos) y marca de ensayo posterior a un error.
+    'rt_media_todos_bloque', 'rt_mediano_todos_bloque', 'post_error',
+    // v37
+    ...demographicHeaders(false).map((h) => h.toLowerCase()),
   ];
 
   const lines: string[] = [headers.map(escapeCsv).join(',')];
@@ -394,11 +441,13 @@ async function generateStatisticalCsv(subjectIdsFilter?: string | null): Promise
   for (const session of sessions) {
     const p = session.participant;
     const trials = session.trials;
+    const postErrors = postErrorFlags(trials);
+    const trialIndex = new Map<string, number>(trials.map((t, i) => [t.id, i] as [string, number]));
 
     const conditions = ['WORD', 'NEUTRAL', 'REVERSE_STROOP', 'COLOR', 'STROOP'] as const;
-    const blockStats: Record<string, { rts: number[]; correct: number; incorrect: number; omissions: number; anticipatory: number; total: number }> = {};
+    const blockStats: Record<string, { rts: number[]; rtsAll: number[]; correct: number; incorrect: number; omissions: number; anticipatory: number; total: number }> = {};
     for (const cond of conditions) {
-      blockStats[cond] = { rts: [], correct: 0, incorrect: 0, omissions: 0, anticipatory: 0, total: 0 };
+      blockStats[cond] = { rts: [], rtsAll: [], correct: 0, incorrect: 0, omissions: 0, anticipatory: 0, total: 0 };
     }
 
     for (const trial of trials) {
@@ -410,14 +459,19 @@ async function generateStatisticalCsv(subjectIdsFilter?: string | null): Promise
       if (trial.isOmission) { bs.omissions++; continue; }
       if (trial.accuracy === 'correct') bs.correct++;
       if (trial.accuracy === 'incorrect') bs.incorrect++;
-      if (trial.reactionTimeMs != null && !isAnt) bs.rts.push(trial.reactionTimeMs);
+      if (trial.reactionTimeMs != null && !isAnt) {
+        bs.rtsAll.push(trial.reactionTimeMs);
+        if (trial.accuracy === 'correct') bs.rts.push(trial.reactionTimeMs);
+      }
     }
 
-    const bss: Record<string, { rtMedian: number; rtMean: number; rtStd: number; rtIqr: number; rtCv: number; accuracyPct: number; errors: number; omissions: number; anticipatory: number }> = {};
+    const bss: Record<string, { rtMeanAll: number; rtMedianAll: number; rtMedian: number; rtMean: number; rtStd: number; rtIqr: number; rtCv: number; accuracyPct: number; errors: number; omissions: number; anticipatory: number }> = {};
     for (const [cond, bs] of Object.entries(blockStats)) {
       const rtMean = bs.rts.length > 0 ? bs.rts.reduce((a, b) => a + b, 0) / bs.rts.length : 0;
       const rtStd = computeStd(bs.rts, rtMean);
       bss[cond] = {
+        rtMeanAll: bs.rtsAll.length > 0 ? bs.rtsAll.reduce((a, b) => a + b, 0) / bs.rtsAll.length : 0,
+        rtMedianAll: computeMedian(bs.rtsAll),
         rtMedian: computeMedian(bs.rts),
         rtMean,
         rtStd,
@@ -430,30 +484,9 @@ async function generateStatisticalCsv(subjectIdsFilter?: string | null): Promise
       };
     }
 
-    const congruentRts: number[] = [];
-    const incongruentRts: number[] = [];
-    const congruentAcc: number[] = [];
-    const incongruentAcc: number[] = [];
-
-    for (const trial of trials) {
-      const isAnt = trial.reactionTimeMs != null && trial.reactionTimeMs < anticipatoryThreshold;
-      if (isAnt || trial.isOmission) continue;
-      if (trial.congruency === 'congruent') {
-        if (trial.reactionTimeMs != null) congruentRts.push(trial.reactionTimeMs);
-        congruentAcc.push(trial.accuracy === 'correct' ? 1 : 0);
-      } else if (trial.congruency === 'incongruent') {
-        if (trial.reactionTimeMs != null) incongruentRts.push(trial.reactionTimeMs);
-        incongruentAcc.push(trial.accuracy === 'correct' ? 1 : 0);
-      }
-    }
-
-    const cMeanRt = congruentRts.length > 0 ? congruentRts.reduce((a, b) => a + b, 0) / congruentRts.length : 0;
-    const iMeanRt = incongruentRts.length > 0 ? incongruentRts.reduce((a, b) => a + b, 0) / incongruentRts.length : 0;
-    const interferenceStroop = iMeanRt - cMeanRt;
-    const interferenceRelative = cMeanRt > 0 ? ((iMeanRt - cMeanRt) / cMeanRt) * 100 : 0;
-    const cAccPct = congruentAcc.length > 0 ? congruentAcc.reduce((a, b) => a + b, 0) / congruentAcc.length * 100 : 0;
-    const iAccPct = incongruentAcc.length > 0 ? incongruentAcc.reduce((a, b) => a + b, 0) / incongruentAcc.length * 100 : 0;
-    const accuracyCost = cAccPct - iAccPct;
+    const {
+      cMeanRt, iMeanRt, interferenceStroop, interferenceRelative, accuracyCost,
+    } = computeInterferenceMetrics(trials, anticipatoryThreshold);
 
     const trialCounters: Record<string, number> = {};
     for (const cond of conditions) trialCounters[cond] = 0;
@@ -462,7 +495,7 @@ async function generateStatisticalCsv(subjectIdsFilter?: string | null): Promise
       trialCounters[trial.condition] = (trialCounters[trial.condition] || 0) + 1;
       const trialNum = trialCounters[trial.condition];
       const isAnt = trial.reactionTimeMs != null && trial.reactionTimeMs < anticipatoryThreshold;
-      const bs = bss[trial.condition] || { rtMedian: 0, rtMean: 0, rtStd: 0, rtIqr: 0, rtCv: 0, accuracyPct: 0, errors: 0, omissions: 0, anticipatory: 0 };
+      const bs = bss[trial.condition] || { rtMeanAll: 0, rtMedianAll: 0, rtMedian: 0, rtMean: 0, rtStd: 0, rtIqr: 0, rtCv: 0, accuracyPct: 0, errors: 0, omissions: 0, anticipatory: 0 };
       const condicionStroop = trial.congruency === 'congruent' ? 'Congruente' : trial.congruency === 'neutral' ? 'Neutral' : 'Incongruente';
 
       const row = [
@@ -496,6 +529,9 @@ async function generateStatisticalCsv(subjectIdsFilter?: string | null): Promise
         session.researcherCalibStable ?? '', session.researcherInterruptions ?? '',
         session.researcherFollowedInstr ?? '',
         session.excludedFromAnalysis ? 1 : 0, session.exclusionReason ?? '',
+        Math.round(bs.rtMeanAll), Math.round(bs.rtMedianAll),
+        postErrors[(trialIndex.get(trial.id) as number | undefined) ?? -1] ? 1 : 0,
+        ...demographicValues(p, false),
       ];
       lines.push(row.map(v => escapeCsv(String(v ?? ''))).join(','));
     }
@@ -549,37 +585,22 @@ async function generateSessionReportCsv(sessionId: string): Promise<string | nul
     const incorrect = bTrials.filter((t) => t.accuracy === 'incorrect').length;
     const omissions = bTrials.filter((t) => t.isOmission).length;
     const total = bTrials.length;
-    const validRts = bTrials
-      .filter((t) => t.reactionTimeMs != null && t.reactionTimeMs >= anticipatoryThreshold && !t.isOmission)
-      .map((t) => t.reactionTimeMs!);
+    const validRts = selectRts(bTrials, anticipatoryThreshold, true);
+    const allRts = selectRts(bTrials, anticipatoryThreshold, false);
+    const rtMeanAll = allRts.length > 0 ? allRts.reduce((a, b) => a + b, 0) / allRts.length : 0;
     const rtMean = validRts.length > 0 ? validRts.reduce((a, b) => a + b, 0) / validRts.length : 0;
     const rtMedian = computeMedian(validRts);
     const rtStd = computeStd(validRts, rtMean);
     const rtCv = computeCv(rtStd, rtMean);
     const anticipatory = bTrials.filter((t) => t.reactionTimeMs != null && t.reactionTimeMs < anticipatoryThreshold).length;
-    return { condition, label: conditionLabel[condition] || condition, congruency: congruencyMap[condition] || 'Neutral', total, correct, incorrect, omissions, accuracyPct: total > 0 ? (correct / total) * 100 : 0, rtMean, rtMedian, rtStd, rtCv, anticipatory };
+    return { condition, label: conditionLabel[condition] || condition, congruency: congruencyMap[condition] || 'Neutral', total, correct, incorrect, omissions, accuracyPct: total > 0 ? (correct / total) * 100 : 0, rtMean, rtMeanAll, rtMedian, rtStd, rtCv, anticipatory };
   });
 
   // Interference
-  const allCRts: number[] = [], allIRts: number[] = [], allCAcc: number[] = [], allIAcc: number[] = [];
-  for (const trial of trials) {
-    const isAnt = trial.reactionTimeMs != null && trial.reactionTimeMs < anticipatoryThreshold;
-    if (isAnt || trial.isOmission) continue;
-    if (trial.congruency === 'congruent') {
-      if (trial.reactionTimeMs != null) allCRts.push(trial.reactionTimeMs);
-      allCAcc.push(trial.accuracy === 'correct' ? 1 : 0);
-    } else if (trial.congruency === 'incongruent') {
-      if (trial.reactionTimeMs != null) allIRts.push(trial.reactionTimeMs);
-      allIAcc.push(trial.accuracy === 'correct' ? 1 : 0);
-    }
-  }
-  const cMeanRt = allCRts.length > 0 ? allCRts.reduce((a, b) => a + b, 0) / allCRts.length : 0;
-  const iMeanRt = allIRts.length > 0 ? allIRts.reduce((a, b) => a + b, 0) / allIRts.length : 0;
-  const interferenceStroop = Math.round(iMeanRt - cMeanRt);
-  const interferenceRelative = cMeanRt > 0 ? Math.round(((iMeanRt - cMeanRt) / cMeanRt) * 1000) / 10 : 0;
-  const cAccPct = allCAcc.length > 0 ? allCAcc.reduce((a, b) => a + b, 0) / allCAcc.length * 100 : 0;
-  const iAccPct = allIAcc.length > 0 ? allIAcc.reduce((a, b) => a + b, 0) / allIAcc.length * 100 : 0;
-  const accuracyCost = Math.round((cAccPct - iAccPct) * 10) / 10;
+  const interferenceMetrics2 = computeInterferenceMetrics(trials, anticipatoryThreshold);
+  const interferenceStroop = Math.round(interferenceMetrics2.interferenceStroop);
+  const interferenceRelative = Math.round(interferenceMetrics2.interferenceRelative * 10) / 10;
+  const accuracyCost = Math.round(interferenceMetrics2.accuracyCost * 10) / 10;
 
   // Session metadata (repeated per row)
   const fmt = (d: Date | null) => d ? new Date(d).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '') : '';
@@ -612,6 +633,7 @@ async function generateSessionReportCsv(sessionId: string): Promise<string | nul
     'Interferencia Stroop (ms)', 'Interferencia relativa (%)', 'Costo precision (pp)',
     'Demanda Mental', 'Demanda Fisica', 'Demanda Temporal',
     'Rendimiento', 'Esfuerzo', 'Frustracion', 'NASA-TLX Global',
+    'RT promedio todos los ensayos (ms)',
   ].map(escapeCsv).join(',');
 
   // One row per condition
@@ -631,6 +653,7 @@ async function generateSessionReportCsv(sessionId: string): Promise<string | nul
     escapeCsv(Math.round(bs.rtCv * 100) / 100),
     ...interf,
     ...nasa,
+    escapeCsv(Math.round(bs.rtMeanAll)),
   ].join(','));
 
   return [header, ...rows].join('\n');
@@ -654,83 +677,12 @@ const ML_CONDITION_LABEL: Record<string, string> = {
   neutral: 'Neutral',
 };
 
-// ============================================================
-// VALIDEZ DE EYE TRACKING (Solicitud de desarrollo del tester)
-//
-// FPOGV, LPV, RPV, LPMMV y RPMMV miden cosas DISTINTAS, no una sola "calidad
-// general" — por eso se reportan como 3 indicadores separados en vez de un
-// único porcentaje combinado:
-//
-//   - gaze_validity: basada en FPOGV. Indica si el dispositivo supo DÓNDE
-//     estaba mirando la persona en ese instante (fijación válida). Es la
-//     señal relevante para análisis de atención/mirada.
-//   - pupil_pixel_validity: basada en LPV/RPV (al menos un ojo). Indica si
-//     se detectó la pupila en la imagen de la cámara (posición y diámetro
-//     en píxeles). Más permisiva que la siguiente.
-//   - pupil_physical_validity: basada en LPMMV/RPMMV (al menos un ojo,
-//     campo real del protocolo: LPUPILV/RPUPILV — ver gazepoint-bridge).
-//     Es la más estricta: requiere además un modelo 3D del ojo válido para
-//     poder expresar el diámetro en milímetros, no solo detectar la pupila.
-//
-// Una muestra cuenta como válida en pupil_pixel/pupil_physical si CUALQUIERA
-// de los dos ojos es válido (no se exige que ambos lo sean), ya que para la
-// mayoría de los análisis basta con tener el dato de un ojo.
-//
-// invalid_pct se calcula como (100 - validity_pct), no de forma
-// independiente, para garantizar que ambos siempre sumen exactamente 100 —
-// evita discrepancias de redondeo entre las dos columnas.
-// ============================================================
-
-interface EtValiditySample {
-  fpogValid: boolean;
-  lpv: boolean;
-  rpv: boolean;
-  lpmmValid: boolean;
-  rpmmValid: boolean;
-}
-
-interface ValidityMetrics {
-  eyetracking_total_samples: number;
-  gaze_valid_samples: number;
-  gaze_validity_pct: number;
-  gaze_invalid_pct: number;
-  pupil_pixel_valid_samples: number;
-  pupil_pixel_validity_pct: number;
-  pupil_pixel_invalid_pct: number;
-  pupil_physical_valid_samples: number;
-  pupil_physical_validity_pct: number;
-  pupil_physical_invalid_pct: number;
-}
-
-function computeValidityMetrics(samples: EtValiditySample[]): ValidityMetrics {
-  const total = samples.length;
-  const pct = (n: number) => (total > 0 ? Math.round((n / total) * 10000) / 100 : 0);
-
-  const gazeValid = samples.filter((s) => s.fpogValid).length;
-  const pixelValid = samples.filter((s) => s.lpv || s.rpv).length;
-  const physicalValid = samples.filter((s) => s.lpmmValid || s.rpmmValid).length;
-
-  const gazeValidityPct = pct(gazeValid);
-  const pixelValidityPct = pct(pixelValid);
-  const physicalValidityPct = pct(physicalValid);
-
-  return {
-    eyetracking_total_samples: total,
-    gaze_valid_samples: gazeValid,
-    gaze_validity_pct: gazeValidityPct,
-    gaze_invalid_pct: Math.round((100 - gazeValidityPct) * 100) / 100,
-    pupil_pixel_valid_samples: pixelValid,
-    pupil_pixel_validity_pct: pixelValidityPct,
-    pupil_pixel_invalid_pct: Math.round((100 - pixelValidityPct) * 100) / 100,
-    pupil_physical_valid_samples: physicalValid,
-    pupil_physical_validity_pct: physicalValidityPct,
-    pupil_physical_invalid_pct: Math.round((100 - physicalValidityPct) * 100) / 100,
-  };
-}
-
 const VALIDITY_HEADERS = [
   'eyetracking_total_samples',
   'gaze_valid_samples', 'gaze_validity_pct', 'gaze_invalid_pct',
+  // v38: gaze_validity_pct es la validez de FIJACIONES (FPOGV, ~80% normal);
+  // la calidad real del seguimiento es seguimiento_valido_pct (BPOGV).
+  'fijacion_valida_pct', 'seguimiento_valido_pct',
   'pupil_pixel_valid_samples', 'pupil_pixel_validity_pct', 'pupil_pixel_invalid_pct',
   'pupil_physical_valid_samples', 'pupil_physical_validity_pct', 'pupil_physical_invalid_pct',
 ];
@@ -739,8 +691,57 @@ function validityRow(m: ValidityMetrics): (string | number)[] {
   return [
     m.eyetracking_total_samples,
     m.gaze_valid_samples, m.gaze_validity_pct, m.gaze_invalid_pct,
+    m.fixation_validity_pct, m.tracking_validity_pct,
     m.pupil_pixel_valid_samples, m.pupil_pixel_validity_pct, m.pupil_pixel_invalid_pct,
     m.pupil_physical_valid_samples, m.pupil_physical_validity_pct, m.pupil_physical_invalid_pct,
+  ];
+}
+
+// Bug #5: métricas de interferencia con COLOR como condición aparte. Se
+// AÑADEN al final de los CSV (no reemplazan interferencia_stroop_ms) para no
+// mover columnas existentes ni romper pipelines ya construidos.
+const TEST_INTERFERENCE_HEADERS = [
+  'rt_media_neutral_ms', 'rt_media_word_ms', 'rt_media_color_ms', 'rt_media_incongruente_ms',
+  'interferencia_vs_word_ms', 'interferencia_vs_neutral_ms', 'costo_color_vs_word_ms',
+];
+
+function testInterferenceRow(m: TestInterferenceMetrics): (string | number)[] {
+  return [
+    Math.round(m.neutralMeanRt), Math.round(m.wordMeanRt), Math.round(m.colorMeanRt), Math.round(m.incongruentMeanRt),
+    Math.round(m.interferenceVsWord), Math.round(m.interferenceVsNeutral), Math.round(m.colorCostVsWord),
+  ];
+}
+
+// v35: contrastes LIMPIOS (misma tarea con y sin conflicto, mismo formato de
+// respuesta). Reemplazan en la práctica a interferencia_stroop_ms (que mezcla
+// WORD+COLOR como "congruente" y sale negativa), que se conserva sin cambios.
+const CLEAN_INTERFERENCE_HEADERS = [
+  'rt_media_stroop_ms', 'rt_media_reverse_ms',
+  'interferencia_stroop_vs_neutral_ms', 'interferencia_stroop_vs_neutral_pct',
+  'interferencia_reverse_vs_word_ms', 'interferencia_reverse_vs_word_pct',
+];
+
+function cleanInterferenceRow(m: TestInterferenceMetrics): (string | number)[] {
+  const pct = (diff: number, base: number) => (base > 0 ? Math.round((diff / base) * 1000) / 10 : '');
+  const hasS = m.stroopMeanRt > 0 && m.neutralMeanRt > 0;
+  const hasR = m.reverseMeanRt > 0 && m.wordMeanRt > 0;
+  return [
+    Math.round(m.stroopMeanRt), Math.round(m.reverseMeanRt),
+    hasS ? Math.round(m.stroopVsNeutral) : '', hasS ? pct(m.stroopVsNeutral, m.neutralMeanRt) : '',
+    hasR ? Math.round(m.reverseVsWord) : '', hasR ? pct(m.reverseVsWord, m.wordMeanRt) : '',
+  ];
+}
+
+// Bug #7: parpadeos derivados de las muestras crudas (ver src/lib/blinks.ts).
+const BLINK_HEADERS = [
+  'parpadeos_n', 'parpadeos_por_min', 'parpadeo_duracion_media_ms',
+  'perdidas_deteccion_n', 'perdidas_deteccion_total_ms', 'episodios_censurados_n', 'tiempo_observado_s',
+];
+
+function blinkRow(m: BlinkMetrics): (string | number)[] {
+  return [
+    m.blinkCount, m.blinkRatePerMin, m.blinkMeanDurationMs,
+    m.trackingLossCount, m.trackingLossTotalMs, m.censoredCount, m.observedSeconds,
   ];
 }
 
@@ -772,9 +773,19 @@ async function generateMlSubjectContextCsv(subjectIdsFilter?: string | null): Pr
     'dificultad_percibida', 'fatiga_posterior', 'concentracion_percibida', 'dificultad_responder',
     'experiencia_claridad_prueba', 'experiencia_claridad_instrucciones', 'experiencia_tiempo', 'distracciones',
     'calibracion_estado', 'calibracion_error_deg',
+    // Bug #6: dimensiones usadas para convertir el error a grados.
+    // 'desconocido' = sesión anterior a este registro (no se sabe qué ancho
+    // de pantalla se usó).
+    'calibracion_ancho_pantalla_cm', 'calibracion_distancia_vision_cm', 'calibracion_dimensiones_por_defecto',
+    // v30: diseño del área de opciones (vacío = sesión anterior a v30: 448 px / 24vh).
+    'layout_opciones_ancho_px', 'layout_opciones_alto_vh',
+    // v33: 'si' = se hizo la práctica, 'no' = se omitió, vacío = sesión anterior a v33.
+    'practica_realizada',
     'investigador_movimiento_cabeza', 'investigador_problemas_tracking', 'investigador_calib_estable',
     'investigador_interrupciones', 'investigador_sigio_instrucciones',
     'excluido_analisis', 'razon_exclusion',
+    // v37
+    ...demographicHeaders(false).map((h) => h.toLowerCase()),
   ];
   const lines: string[] = [headers.map(escapeCsv).join(',')];
 
@@ -790,9 +801,16 @@ async function generateMlSubjectContextCsv(subjectIdsFilter?: string | null): Pr
       session.postDifficultyPerceived ?? '', session.postFatigue ?? '', session.postConcentrationReq ?? '', session.postDifficultyResponding ?? '',
       session.testClear ?? '', session.instructionsClear ?? '', session.timeSufficient ?? '', session.hadDistractions ?? '',
       session.calibrationStatus, session.calibrationErrorDeg ?? '',
+      session.calibrationScreenWidthCm ?? '', session.calibrationViewingDistCm ?? '',
+      session.calibrationScreenWidthCm == null
+        ? 'desconocido'
+        : session.calibrationScreenWidthCm === 34 && session.calibrationViewingDistCm === 60 ? 'si' : 'no',
+      session.optionAreaWidthPx ?? '', session.optionAreaHeightVh ?? '',
+      session.practiceEnabled == null ? '' : session.practiceEnabled ? 'si' : 'no',
       session.researcherExcessiveHead ?? '', session.researcherTrackingProbs ?? '', session.researcherCalibStable ?? '',
       session.researcherInterruptions ?? '', session.researcherFollowedInstr ?? '',
       session.excludedFromAnalysis ? 1 : 0, session.exclusionReason ?? '',
+      ...demographicValues(p, false),
     ];
     lines.push(row.map((v) => escapeCsv(String(v))).join(','));
   }
@@ -810,7 +828,9 @@ async function generateMlConditionSummaryCsv(subjectIdsFilter?: string | null): 
     if (cfg) anticipatoryThreshold = parseInt(cfg.value) || 200;
   } catch { /* default */ }
 
-  const headers = ['codigo_participante', 'condicion_stroop', 'trials', 'valid_rt', 'rt_median_ms', 'rt_mean_ms', 'accuracy', 'errors', 'omissions'];
+  // rt_median_ms / rt_mean_ms / valid_rt: solo ensayos CORRECTOS (v32). Las
+  // columnas *_todos al final usan todos los ensayos respondidos.
+  const headers = ['codigo_participante', 'condicion_stroop', 'trials', 'valid_rt', 'rt_median_ms', 'rt_mean_ms', 'accuracy', 'errors', 'omissions', 'valid_rt_todos', 'rt_median_todos_ms', 'rt_mean_todos_ms'];
   const lines: string[] = [headers.map(escapeCsv).join(',')];
 
   for (const session of sessions) {
@@ -819,16 +839,12 @@ async function generateMlConditionSummaryCsv(subjectIdsFilter?: string | null): 
 
     for (const congKey of ['congruent', 'incongruent', 'neutral'] as const) {
       const condTrials = trials.filter((t) => t.congruency === congKey);
-      const validRts = condTrials
-        .filter((t) => t.reactionTimeMs != null && !t.isOmission && !(t.reactionTimeMs! < anticipatoryThreshold))
-        .map((t) => t.reactionTimeMs!);
-      const sorted = [...validRts].sort((a, b) => a - b);
-      const median = sorted.length > 0
-        ? sorted.length % 2 === 0
-          ? (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2
-          : sorted[Math.floor(sorted.length / 2)]
-        : 0;
+      const validRts = selectRts(condTrials, anticipatoryThreshold, true);
+      const allRts = selectRts(condTrials, anticipatoryThreshold, false);
+      const median = computeMedian(validRts);
       const mean = validRts.length > 0 ? validRts.reduce((a, b) => a + b, 0) / validRts.length : 0;
+      const medianAll = computeMedian(allRts);
+      const meanAll = allRts.length > 0 ? allRts.reduce((a, b) => a + b, 0) / allRts.length : 0;
       const correct = condTrials.filter((t) => t.accuracy === 'correct').length;
       const errors = condTrials.filter((t) => t.accuracy === 'incorrect').length;
       const omissions = condTrials.filter((t) => t.isOmission).length;
@@ -837,6 +853,7 @@ async function generateMlConditionSummaryCsv(subjectIdsFilter?: string | null): 
       const row = [
         p.studyCode, ML_CONDITION_LABEL[congKey], condTrials.length, validRts.length,
         median, mean, accuracy, errors, omissions,
+        allRts.length, medianAll, meanAll,
       ];
       lines.push(row.map((v) => escapeCsv(String(v))).join(','));
     }
@@ -872,6 +889,23 @@ async function generateMlBlockLevelCsv(subjectIdsFilter?: string | null): Promis
     // bloque — mismo patrón que ya usaba el archivo de ejemplo del tester.
     'costo_precision_pct',
     ...VALIDITY_HEADERS,
+    // Añadidas al final (bugs #5 y #7). Las de interferencia por tipo de
+    // prueba son de SESIÓN (se repiten en cada fila de bloque); las de
+    // parpadeo son del BLOQUE de la fila.
+    ...TEST_INTERFERENCE_HEADERS,
+    ...BLINK_HEADERS,
+    // v32: los rt_*_bloque son solo con ensayos CORRECTOS; estos usan todos
+    // los ensayos respondidos (sin omisión ni anticipatorios).
+    'rt_media_todos_bloque_ms', 'rt_mediano_todos_bloque_ms',
+    // v35: contrastes limpios (de SESIÓN, se repiten en cada fila de bloque).
+    ...CLEAN_INTERFERENCE_HEADERS,
+    // v35: medias del bloque (solo ensayos correctos con movimiento registrado).
+    'mouse_iniciacion_media_ms', 'mouse_movimiento_medio_ms', 'mouse_distancia_media_px',
+    // v36: la iniciación media excluye ensayos con el cursor ya en movimiento
+    // al aparecer el estímulo; aquí cuántos fueron.
+    'mouse_ensayos_cursor_en_movimiento_n',
+    // v37: contexto académico y sociocultural (de participante, se repite).
+    ...demographicHeaders(false).map((h) => h.toLowerCase()),
   ];
   const lines: string[] = [headers.map(escapeCsv).join(',')];
 
@@ -880,18 +914,20 @@ async function generateMlBlockLevelCsv(subjectIdsFilter?: string | null): Promis
     const trials = session.trials.filter((t) => !t.isPractice);
 
     // --- Métricas a nivel de SESIÓN (se repiten en cada fila de bloque) ---
+    // incongruentErrors/incongruentValidRt alimentan SOLO la tasa de error
+    // (incongruenteErrorRatePct) — esa cuenta es sobre TODOS los ensayos
+    // incongruentes respondidos (correctos + incorrectos), no sobre RT, así
+    // que no se toca. El RT de interferencia viene de computeInterferenceMetrics
+    // (solo ensayos correctos) para quedar consistente con el resto del sistema.
     const congruentAcc: number[] = [], incongruentAcc: number[] = [];
-    const congruentRts: number[] = [], incongruentRts: number[] = [];
     let incongruentErrors = 0, incongruentValidRt = 0;
     for (const trial of trials) {
       const isAnt = trial.reactionTimeMs != null && trial.reactionTimeMs < anticipatoryThreshold;
       if (trial.congruency === 'congruent') {
         congruentAcc.push(trial.accuracy === 'correct' ? 1 : 0);
-        if (trial.reactionTimeMs != null && !isAnt && !trial.isOmission) congruentRts.push(trial.reactionTimeMs);
       } else if (trial.congruency === 'incongruent') {
         incongruentAcc.push(trial.accuracy === 'correct' ? 1 : 0);
         if (trial.reactionTimeMs != null && !isAnt && !trial.isOmission) {
-          incongruentRts.push(trial.reactionTimeMs);
           incongruentValidRt++;
         }
         if (trial.accuracy === 'incorrect') incongruentErrors++;
@@ -903,10 +939,10 @@ async function generateMlBlockLevelCsv(subjectIdsFilter?: string | null): Promis
     const incongruenteErrorRatePct = incongruentValidRt > 0
       ? Math.round((incongruentErrors / incongruentValidRt) * 10000) / 100
       : 0;
-    const cMeanRt = congruentRts.length > 0 ? congruentRts.reduce((a, b) => a + b, 0) / congruentRts.length : 0;
-    const iMeanRt = incongruentRts.length > 0 ? incongruentRts.reduce((a, b) => a + b, 0) / incongruentRts.length : 0;
-    const interferenceStroop = Math.round(iMeanRt - cMeanRt);
-    const interferenceRelative = cMeanRt > 0 ? Math.round(((iMeanRt - cMeanRt) / cMeanRt) * 1000) / 10 : 0;
+    const interferenceMetrics3 = computeInterferenceMetrics(trials, anticipatoryThreshold);
+    const interferenceStroop = Math.round(interferenceMetrics3.interferenceStroop);
+    const interferenceRelative = Math.round(interferenceMetrics3.interferenceRelative * 10) / 10;
+    const testInterference = computeInterferenceByTest(trials, anticipatoryThreshold);
 
     // --- Métricas por BLOQUE ---
     const blockOrders = ([...new Set(trials.map((t) => t.blockOrder))] as number[]).sort((a, b) => a - b);
@@ -915,9 +951,8 @@ async function generateMlBlockLevelCsv(subjectIdsFilter?: string | null): Promis
       if (blockTrials.length === 0) continue;
       const condition = blockTrials[0].condition;
       const congruency = blockTrials[0].congruency;
-      const rts = blockTrials
-        .filter((t) => t.reactionTimeMs != null && !t.isOmission && !(t.reactionTimeMs! < anticipatoryThreshold))
-        .map((t) => t.reactionTimeMs!);
+      const rts = selectRts(blockTrials, anticipatoryThreshold, true);
+      const rtsAll = selectRts(blockTrials, anticipatoryThreshold, false);
       const sorted = [...rts].sort((a, b) => a - b);
       const median = sorted.length > 0
         ? sorted.length % 2 === 0
@@ -940,9 +975,10 @@ async function generateMlBlockLevelCsv(subjectIdsFilter?: string | null): Promis
       const blockTrialIds = blockTrials.map((t) => t.id);
       const blockEtSamples = await db.eyeTrackingSample.findMany({
         where: { sessionId: session.id, phase: 'trial', trialId: { in: blockTrialIds } },
-        select: { fpogValid: true, lpv: true, rpv: true, lpmmValid: true, rpmmValid: true },
+        select: { fpogValid: true, gazeValid: true, lpv: true, rpv: true, lpmmValid: true, rpmmValid: true, timestamp: true, trialId: true, phase: true },
       });
       const blockValidity = computeValidityMetrics(blockEtSamples);
+      const blockBlinks = detectBlinks(blockEtSamples);
 
       const row = [
         p.studyCode, session.id, blockOrder, ML_CONDITION_LABEL[congruency] ?? congruency, condition,
@@ -951,6 +987,13 @@ async function generateMlBlockLevelCsv(subjectIdsFilter?: string | null): Promis
         interferenceStroop, interferenceRelative,
         incongruenteErrorRatePct, costoPrecisionPct,
         ...validityRow(blockValidity),
+        ...testInterferenceRow(testInterference),
+        ...blinkRow(blockBlinks),
+        Math.round(rtsAll.length > 0 ? rtsAll.reduce((a, b) => a + b, 0) / rtsAll.length : 0),
+        Math.round(computeMedian(rtsAll)),
+        ...cleanInterferenceRow(testInterference),
+        ...mouseBlockRow(blockTrials),
+        ...demographicValues(p, false),
       ];
       lines.push(row.map((v) => escapeCsv(String(v))).join(','));
     }
@@ -973,6 +1016,7 @@ async function generateMlQcSubjectsCsv(subjectIdsFilter?: string | null): Promis
     'participant', 'trials', 'rt_missing_pct', 'accuracy_missing_pct', 'errors', 'omissions',
     'anticipatory', 'response_logic_inconsistencies',
     ...VALIDITY_HEADERS,
+    ...BLINK_HEADERS,
   ];
   const lines: string[] = [headers.map(escapeCsv).join(',')];
 
@@ -1014,9 +1058,10 @@ async function generateMlQcSubjectsCsv(subjectIdsFilter?: string | null): Promis
     // ensayos), tal como pidió el tester en su solicitud de desarrollo.
     const etSamples = await db.eyeTrackingSample.findMany({
       where: { sessionId: session.id, phase: { in: ['baseline', 'trial'] } },
-      select: { fpogValid: true, lpv: true, rpv: true, lpmmValid: true, rpmmValid: true },
+      select: { fpogValid: true, gazeValid: true, lpv: true, rpv: true, lpmmValid: true, rpmmValid: true, timestamp: true, trialId: true, phase: true },
     });
     const validity = computeValidityMetrics(etSamples);
+    const sessionBlinks = detectBlinks(etSamples);
 
     const row = [
       p.studyCode, trials.length,
@@ -1024,9 +1069,109 @@ async function generateMlQcSubjectsCsv(subjectIdsFilter?: string | null): Promis
       Math.round((accuracyMissing / trials.length) * 1000) / 10,
       errors, omissions, anticipatory, inconsistencies,
       ...validityRow(validity),
+      ...blinkRow(sessionBlinks),
     ];
     lines.push(row.map((v) => escapeCsv(String(v))).join(','));
   }
+  return lines.join('\n');
+}
+
+// v35: medias de movimiento del mouse de un conjunto de ensayos (correctos,
+// sin anticipatorios, con movimiento registrado). Vacío si no hay datos.
+function mouseBlockRow(trials: Array<{ accuracy: string | null; isOmission: boolean; reactionTimeMs: number | null; mouseInitiationMs?: number | null; mouseMovementMs?: number | null; mouseDistanceCorrectPx?: number | null; mouseMovingAtOnset?: boolean | null }>): (string | number)[] {
+  const ok = trials.filter((t) => t.accuracy === 'correct' && !t.isOmission);
+  const avg = (vals: Array<number | null | undefined>) => {
+    const v = vals.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+    return v.length > 0 ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : '';
+  };
+  return [
+    avg(ok.filter((t) => t.mouseMovingAtOnset !== true).map((t) => t.mouseInitiationMs)),
+    avg(ok.map((t) => t.mouseMovementMs)),
+    avg(ok.map((t) => t.mouseDistanceCorrectPx)),
+    ok.filter((t) => t.mouseMovingAtOnset === true).length,
+  ];
+}
+
+// --- 6) stroop_ML_mouse.csv — un renglón por ENSAYO con el movimiento del mouse ---
+// v35. rt_ms = iniciacion + movimiento (aprox.). La trayectoria completa
+// ([ms, x, y] desde la aparición del estímulo) va en la última columna como JSON.
+async function generateMlMouseCsv(subjectIdsFilter?: string | null): Promise<string> {
+  const sessions = await fetchSessionsForMl(subjectIdsFilter);
+  if (sessions.length === 0) return '';
+
+  const headers = [
+    'codigo_participante', 'codigo_sesion', 'bloque', 'condicion_stroop', 'ensayo', 'rt_ms', 'resultado', 'post_error',
+    'inicio_cursor_x_px', 'inicio_cursor_y_px', 'opcion_elegida_x_px', 'opcion_elegida_y_px',
+    'opcion_correcta_x_px', 'opcion_correcta_y_px',
+    'distancia_a_elegida_px', 'distancia_a_correcta_px',
+    'iniciacion_ms', 'movimiento_ms', 'trayectoria_px', 'puntos_n', 'ventana_ancho_px', 'ventana_alto_px',
+    'cursor_en_movimiento_al_inicio', 'vel_previa_px_s',
+    'trayectoria_json',
+  ];
+  const lines: string[] = [headers.map(escapeCsv).join(',')];
+
+  for (const session of sessions) {
+    const p = session.participant;
+    const trials = session.trials.filter((t) => !t.isPractice);
+    const flags = postErrorFlags(trials);
+    const counters: Record<string, number> = {};
+    trials.forEach((t, i) => {
+      counters[t.condition] = (counters[t.condition] || 0) + 1;
+      const row = [
+        p.studyCode, session.id, t.blockOrder, t.condition, counters[t.condition],
+        t.reactionTimeMs != null ? Math.round(t.reactionTimeMs) : '',
+        t.isOmission ? 'omision' : t.accuracy === 'incorrect' ? 'error' : t.accuracy === 'correct' ? 'correcto' : '',
+        flags[i] ? 1 : 0,
+        t.mouseStartX ?? '', t.mouseStartY ?? '', t.mouseClickedX ?? '', t.mouseClickedY ?? '',
+        t.mouseCorrectX ?? '', t.mouseCorrectY ?? '',
+        t.mouseDistanceClickedPx ?? '', t.mouseDistanceCorrectPx ?? '',
+        t.mouseInitiationMs ?? '', t.mouseMovementMs ?? '', t.mousePathLengthPx ?? '', t.mousePointCount ?? '',
+        t.mouseViewportW ?? '', t.mouseViewportH ?? '',
+        t.mouseMovingAtOnset == null ? '' : t.mouseMovingAtOnset ? 1 : 0, t.mousePreOnsetSpeedPxS ?? '',
+        t.mouseTrajectory ?? '',
+      ];
+      lines.push(row.map((v) => escapeCsv(String(v))).join(','));
+    });
+  }
+  return lines.join('\n');
+}
+
+// --- 5) stroop_ML_blinks.csv — un renglón por parpadeo / pérdida de detección ---
+// Bug #7: reconstruido de las muestras crudas (LPV=0 y RPV=0), no de BKDUR.
+// Incluye 'pérdidas de detección' (> 500 ms) aparte de los parpadeos para
+// poder filtrarlas. Los episodios que tocan el borde de una ventana de
+// captura (censurados) NO aparecen aquí; solo se cuentan en los CSV de resumen.
+async function generateMlBlinksCsv(subjectIdsFilter?: string | null): Promise<string> {
+  const sessions = await fetchSessionsForMl(subjectIdsFilter);
+  if (sessions.length === 0) return '';
+
+  const headers = [
+    'codigo_participante', 'codigo_sesion', 'fase', 'bloque', 'condicion_stroop', 'ensayo_id',
+    'tipo_evento', 'inicio_timestamp_tracker_s', 'duracion_ms',
+  ];
+  const lines: string[] = [headers.map(escapeCsv).join(',')];
+
+  for (const session of sessions) {
+    const p = session.participant;
+    const trialInfo = new Map<string, { blockOrder: number; condition: string }>(
+      session.trials.map((t) => [t.id, { blockOrder: t.blockOrder, condition: t.condition }] as [string, { blockOrder: number; condition: string }])
+    );
+    const samples = await db.eyeTrackingSample.findMany({
+      where: { sessionId: session.id, phase: { in: ['baseline', 'trial'] } },
+      select: { timestamp: true, trialId: true, phase: true, lpv: true, rpv: true },
+    });
+    const { events } = detectBlinks(samples);
+    for (const e of events) {
+      const t = e.trialId ? trialInfo.get(e.trialId) : undefined;
+      const row = [
+        p.studyCode, session.id, e.phase, t?.blockOrder ?? '', t?.condition ?? '', e.trialId ?? '',
+        e.kind === 'blink' ? 'parpadeo' : 'perdida_deteccion', e.startTimestamp, e.durationMs,
+      ];
+      lines.push(row.map((v) => escapeCsv(String(v))).join(','));
+    }
+  }
+  // Solo encabezado = sesiones sin eventos; se devuelve igual para que el
+  // archivo sea descargable y vacío de eventos sea distinguible de "sin datos".
   return lines.join('\n');
 }
 
@@ -1082,6 +1227,12 @@ async function generateCompleteCsv(subjectIdsFilter?: string | null): Promise<st
     // NASA-TLX (6 dimensiones)
     'Demanda_Mental', 'Demanda_Fisica', 'Demanda_Temporal',
     'Rendimiento', 'Esfuerzo', 'Frustracion',
+    // v32: las *_RT_promedio de arriba son solo con ensayos CORRECTOS; estas
+    // usan todos los ensayos respondidos.
+    'Neutral_RT_promedio_todos', 'Word_Test_RT_promedio_todos', 'Reverse_Stroop_RT_promedio_todos',
+    'Color_Test_RT_promedio_todos', 'Stroop_Test_RT_promedio_todos',
+    // v37: contexto académico y sociocultural (incluye municipio de origen).
+    ...demographicHeaders(true),
   ];
 
   const conditions = ['NEUTRAL', 'WORD', 'REVERSE_STROOP', 'COLOR', 'STROOP'] as const;
@@ -1093,9 +1244,9 @@ async function generateCompleteCsv(subjectIdsFilter?: string | null): Promise<st
     const trials = session.trials.filter((t) => !t.isPractice);
 
     // Per-condition stats
-    const blockStats: Record<string, { rts: number[]; correct: number; total: number }> = {};
+    const blockStats: Record<string, { rts: number[]; rtsAll: number[]; correct: number; total: number }> = {};
     for (const cond of conditions) {
-      blockStats[cond] = { rts: [], correct: 0, total: 0 };
+      blockStats[cond] = { rts: [], rtsAll: [], correct: 0, total: 0 };
     }
 
     for (const trial of trials) {
@@ -1105,39 +1256,25 @@ async function generateCompleteCsv(subjectIdsFilter?: string | null): Promise<st
       bs.total++;
       if (trial.accuracy === 'correct') bs.correct++;
       if (trial.reactionTimeMs != null && !isAnt && !trial.isOmission) {
-        bs.rts.push(trial.reactionTimeMs);
+        bs.rtsAll.push(trial.reactionTimeMs);
+        if (trial.accuracy === 'correct') bs.rts.push(trial.reactionTimeMs);
       }
     }
 
-    const condMetrics: Record<string, { precision: number; rtMean: number }> = {};
+    const condMetrics: Record<string, { precision: number; rtMean: number; rtMeanAll: number }> = {};
     for (const cond of conditions) {
       const bs = blockStats[cond];
       const rtMean = bs.rts.length > 0 ? bs.rts.reduce((a, b) => a + b, 0) / bs.rts.length : 0;
       const precision = bs.total > 0 ? (bs.correct / bs.total) * 100 : 0;
-      condMetrics[cond] = { precision: Math.round(precision * 100) / 100, rtMean: Math.round(rtMean) };
+      const rtMeanAll = bs.rtsAll.length > 0 ? bs.rtsAll.reduce((a, b) => a + b, 0) / bs.rtsAll.length : 0;
+      condMetrics[cond] = { precision: Math.round(precision * 100) / 100, rtMean: Math.round(rtMean), rtMeanAll: Math.round(rtMeanAll) };
     }
 
     // Interference (congruent vs incongruent)
-    const congruentRts: number[] = [], incongruentRts: number[] = [];
-    const congruentAcc: number[] = [], incongruentAcc: number[] = [];
-    for (const trial of trials) {
-      const isAnt = trial.reactionTimeMs != null && trial.reactionTimeMs < anticipatoryThreshold;
-      if (isAnt || trial.isOmission) continue;
-      if (trial.congruency === 'congruent') {
-        if (trial.reactionTimeMs != null) congruentRts.push(trial.reactionTimeMs);
-        congruentAcc.push(trial.accuracy === 'correct' ? 1 : 0);
-      } else if (trial.congruency === 'incongruent') {
-        if (trial.reactionTimeMs != null) incongruentRts.push(trial.reactionTimeMs);
-        incongruentAcc.push(trial.accuracy === 'correct' ? 1 : 0);
-      }
-    }
-    const cMeanRt = congruentRts.length > 0 ? congruentRts.reduce((a, b) => a + b, 0) / congruentRts.length : 0;
-    const iMeanRt = incongruentRts.length > 0 ? incongruentRts.reduce((a, b) => a + b, 0) / incongruentRts.length : 0;
-    const interferenceStroop = Math.round(iMeanRt - cMeanRt);
-    const interferenceRelative = cMeanRt > 0 ? Math.round(((iMeanRt - cMeanRt) / cMeanRt) * 1000) / 10 : 0;
-    const cAccPct = congruentAcc.length > 0 ? congruentAcc.reduce((a, b) => a + b, 0) / congruentAcc.length * 100 : 0;
-    const iAccPct = incongruentAcc.length > 0 ? incongruentAcc.reduce((a, b) => a + b, 0) / incongruentAcc.length * 100 : 0;
-    const accuracyCost = Math.round((cAccPct - iAccPct) * 10) / 10;
+    const interferenceMetrics4 = computeInterferenceMetrics(trials, anticipatoryThreshold);
+    const interferenceStroop = Math.round(interferenceMetrics4.interferenceStroop);
+    const interferenceRelative = Math.round(interferenceMetrics4.interferenceRelative * 10) / 10;
+    const accuracyCost = Math.round(interferenceMetrics4.accuracyCost * 10) / 10;
 
     const row = [
       // ID
@@ -1171,6 +1308,11 @@ async function generateCompleteCsv(subjectIdsFilter?: string | null): Promise<st
       escapeCsv(session.nasaMentalDemand), escapeCsv(session.nasaPhysicalDemand),
       escapeCsv(session.nasaTemporalDemand), escapeCsv(session.nasaPerformance),
       escapeCsv(session.nasaEffort), escapeCsv(session.nasaFrustration),
+      // v32: RT promedio con TODOS los ensayos respondidos (mismo orden que las columnas *_todos)
+      escapeCsv(condMetrics['NEUTRAL'].rtMeanAll), escapeCsv(condMetrics['WORD'].rtMeanAll),
+      escapeCsv(condMetrics['REVERSE_STROOP'].rtMeanAll), escapeCsv(condMetrics['COLOR'].rtMeanAll),
+      escapeCsv(condMetrics['STROOP'].rtMeanAll),
+      ...demographicValues(p, true).map((v) => escapeCsv(v)),
     ];
     lines.push(row.join(','));
   }
@@ -1297,6 +1439,32 @@ export async function GET(request: NextRequest) {
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': 'attachment; filename="stroop_ML_condition_summary.csv"',
+        },
+      });
+    }
+
+    if (format === 'ml-blinks') {
+      await db.auditLog.create({ data: { action: 'export', details: 'Exportacion ML: blinks' } });
+      const subjectIds = searchParams.get('subjects');
+      const csv = await generateMlBlinksCsv(subjectIds);
+      if (!csv) return NextResponse.json({ error: 'No hay datos para exportar' }, { status: 400 });
+      return new NextResponse('\uFEFF' + csv, {
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="stroop_ML_blinks.csv"',
+        },
+      });
+    }
+
+    if (format === 'ml-mouse') {
+      await db.auditLog.create({ data: { action: 'export', details: 'Exportacion ML: mouse' } });
+      const subjectIds = searchParams.get('subjects');
+      const csv = await generateMlMouseCsv(subjectIds);
+      if (!csv) return NextResponse.json({ error: 'No hay datos para exportar' }, { status: 400 });
+      return new NextResponse('\uFEFF' + csv, {
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="stroop_ML_mouse.csv"',
         },
       });
     }

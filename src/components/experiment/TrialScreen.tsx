@@ -2,6 +2,18 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { useAppStore } from '@/stores/useAppStore'
+import { optionAreaStyles } from '@/lib/optionLayout'
+import { saveTrialResponse, type TrialResponsePayload } from '@/lib/saveTrialResponse'
+import {
+  getLastPointer,
+  getRecentPointer,
+  preOnsetMotion,
+  setLastPointer,
+  summarizeMouse,
+  type PreOnsetMotion,
+  MAX_POINTS_PER_TRIAL,
+  type MousePoint,
+} from '@/lib/mouseTracking'
 import { useEyeTracker } from '@/hooks/useEyeTracker'
 import {
   STROOP_COLORS,
@@ -24,6 +36,7 @@ interface TrialViewProps {
 }
 
 function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials, maxExposureMs }: TrialViewProps) {
+  const optionArea = optionAreaStyles(useAppStore((s) => s.config))
   const recordResponse = useAppStore((s) => s.recordResponse)
   const recordOmission = useAppStore((s) => s.recordOmission)
   const advanceTrial = useAppStore((s) => s.advanceTrial)
@@ -34,7 +47,7 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
   const setTrialRealId = useAppStore((s) => s.setTrialRealId)
   const sessionId = useAppStore((s) => s.sessionId)
   const bridgeUrl = useAppStore((s) => s.config.eyeTrackerBridgeUrl)
-  const { startCapture, stopCapture } = useEyeTracker(bridgeUrl)
+  const { startCapture, updateCaptureTrialId, stopCapture } = useEyeTracker(bridgeUrl)
 
   const [feedbackFlash, setFeedbackFlash] = useState<FeedbackFlash>('idle')
   const [timeRemaining, setTimeRemaining] = useState(maxExposureMs)
@@ -43,17 +56,56 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
   const rafRef = useRef<number>(0)
   const respondedRef = useRef(false)
   const advancedRef = useRef(false)
+  // v35: trayectoria del mouse del ensayo y posición del cursor al aparecer
+  // el estímulo (ver src/lib/mouseTracking.ts).
+  const mousePointsRef = useRef<MousePoint[]>([])
+  const startPointerRef = useRef<{ x: number; y: number } | null>(getLastPointer())
+  const preOnsetRef = useRef<PreOnsetMotion>({ speedPxS: null, moving: null })
+  // v36: id real del ensayo en la base (llega de /api/trial/start; puede
+  // tardar) y guardado de la respuesta al ocurrir. Se asigna en cada render
+  // para que siempre use los valores vigentes sin entrar a las dependencias
+  // de los efectos (cambiarlas reiniciaría el cronómetro del ensayo).
+  const trialIdPromiseRef = useRef<Promise<string | null>>(Promise.resolve(null))
+  const persistRef = useRef<(p: Omit<TrialResponsePayload, 'trialId' | 'sessionId'>) => void>(() => {})
+  useEffect(() => {
+    persistRef.current = (p) => {
+      if (!sessionId || trial.isPractice) return
+      void trialIdPromiseRef.current.then((id) => {
+        if (id) void saveTrialResponse({ ...p, trialId: id, sessionId })
+      })
+    }
+  })
 
   // Crea el registro Trial en la BD en el momento en que se muestra el
   // estímulo (no al final de la sesión), y empieza a transmitir muestras de
   // eye tracking asociadas a ese trial. Los ensayos de práctica se omiten
   // del lado del servidor (sin fila, sin id) — el hook simplemente captura
   // con trialId: null en ese caso.
+  //
+  // BUG CORREGIDO (observación real de campo, Dr. Jarillo): antes
+  // startCapture() solo se llamaba DESPUÉS de que /api/trial/start
+  // respondía — mientras tanto, useEyeTracker descartaba cualquier muestra
+  // entrante (captureRef.current seguía null), así que cada ensayo real
+  // perdía sistemáticamente las primeras muestras tras la aparición del
+  // estímulo (justo la ventana más relevante para la respuesta pupilar),
+  // mientras que el cronómetro de RT (stimulusOnsetRef, abajo) arrancaba de
+  // inmediato sin esperar nada.
+  //
+  // Ahora startCapture() se llama de inmediato (con trialId: null si aún
+  // no se conoce el id real), en el mismo instante en que aparece el
+  // estímulo — exactamente como ya hacían los ensayos de práctica. Cuando
+  // /api/trial/start responde, solo se actualiza el trialId del capture ya
+  // en curso (updateCaptureTrialId) sin vaciar el buffer — ninguna muestra
+  // ya capturada se pierde ni se reinicia.
   useEffect(() => {
     let cancelled = false
 
+    if (sessionId) {
+      startCapture(sessionId, trial.id || null, 'trial')
+    }
+
     if (!trial.isPractice && sessionId && !trial.id) {
-      fetch('/api/trial/start', {
+      trialIdPromiseRef.current = fetch('/api/trial/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -71,15 +123,23 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
         }),
       })
         .then((res) => res.json())
-        .then((data) => {
-          if (!cancelled && data?.trialId) {
-            setTrialRealId(trial.clientTempId, data.trialId)
-            startCapture(sessionId, data.trialId, 'trial')
+        .then((data): string | null => {
+          const id: string | null = data?.trialId ?? null
+          if (id) {
+            // El id se guarda siempre (se busca por clientTempId, no importa
+            // en qué ensayo vaya el participante); solo el capture en curso
+            // se actualiza si este ensayo sigue abierto.
+            setTrialRealId(trial.clientTempId, id)
+            if (!cancelled) updateCaptureTrialId(id)
           }
+          return id
         })
-        .catch((err) => console.error('Error creando trial en tiempo real:', err))
-    } else if (sessionId) {
-      startCapture(sessionId, trial.id || null, 'trial')
+        .catch((err): string | null => {
+          console.error('Error creando trial en tiempo real:', err)
+          return null
+        })
+    } else {
+      trialIdPromiseRef.current = Promise.resolve(!trial.isPractice ? trial.id || null : null)
     }
 
     return () => {
@@ -104,6 +164,13 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
         if (!respondedRef.current && !advancedRef.current) {
           advancedRef.current = true
           recordOmission()
+          persistRef.current({
+            participantResponse: null,
+            responseRoiPosition: null,
+            reactionTimeMs: null,
+            accuracy: 'omission',
+            isOmission: true,
+          })
           setFeedbackFlash('omission')
           setTimeout(() => {
             const wasLastTrial = isLastTrialOfBlock()
@@ -130,8 +197,30 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
     }
   }, [maxExposureMs, recordOmission, advanceTrial, advanceBlock, isLastTrialOfBlock, isLastBlock, setAppState])
 
+  // Escucha pasiva del puntero mientras el ensayo está abierto. No cambia lo
+  // que ve ni hace el participante.
+  useEffect(() => {
+    startPointerRef.current = getLastPointer()
+    mousePointsRef.current = []
+    // v36: ¿el cursor ya se movía al aparecer el estímulo? (stimulusOnsetRef
+    // lo fijó el efecto del cronómetro, declarado arriba).
+    preOnsetRef.current = preOnsetMotion(getRecentPointer(), stimulusOnsetRef.current, getLastPointer() !== null)
+    const onMove = (e: PointerEvent) => {
+      if (respondedRef.current || advancedRef.current) return
+      const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
+      const list = events.length > 0 ? events : [e]
+      for (const ev of list) {
+        const t = ev.timeStamp - stimulusOnsetRef.current
+        if (t < 0 || mousePointsRef.current.length >= MAX_POINTS_PER_TRIAL) continue
+        mousePointsRef.current.push([Math.round(t * 10) / 10, Math.round(ev.clientX), Math.round(ev.clientY)])
+      }
+    }
+    window.addEventListener('pointermove', onMove, { passive: true })
+    return () => window.removeEventListener('pointermove', onMove)
+  }, [])
+
   const handleOptionClick = useCallback(
-    (colorName: StroopColorName, position: RoiPosition) => {
+    (colorName: StroopColorName, position: RoiPosition, ev?: MouseEvent) => {
       if (respondedRef.current || advancedRef.current) return
 
       respondedRef.current = true
@@ -144,7 +233,40 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
       const rtMs = responsePerfNow - stimulusOnsetRef.current
 
       const isCorrect = colorName === trial.stimulus.correctAnswer
-      recordResponse(colorName, position, rtMs)
+      // v35: movimiento del mouse. Centro de la opción elegida y de la
+      // correcta, tomado del DOM en el momento del clic.
+      const centerOf = (color: string) => {
+        const el = document.querySelector(`[data-roi-color="${color}"]`)
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      }
+      if (ev) {
+        setLastPointer(ev.clientX, ev.clientY)
+        if (mousePointsRef.current.length < MAX_POINTS_PER_TRIAL) {
+          mousePointsRef.current.push([Math.round(rtMs * 10) / 10, Math.round(ev.clientX), Math.round(ev.clientY)])
+        }
+      }
+      const mouse = summarizeMouse(
+        mousePointsRef.current,
+        startPointerRef.current,
+        rtMs,
+        centerOf(colorName),
+        centerOf(trial.stimulus.correctAnswer),
+        { w: window.innerWidth, h: window.innerHeight },
+        preOnsetRef.current
+      )
+      recordResponse(colorName, position, rtMs, mouse, [...mousePointsRef.current])
+      // v36: guardar la respuesta en la base de inmediato (segundo plano).
+      persistRef.current({
+        participantResponse: colorName,
+        responseRoiPosition: position,
+        reactionTimeMs: rtMs,
+        accuracy: isCorrect ? 'correct' : 'incorrect',
+        isOmission: false,
+        mouse,
+        mousePoints: [...mousePointsRef.current],
+      })
       setFeedbackFlash(isCorrect ? 'correct' : 'incorrect')
 
       // Brief feedback flash (300ms), then advance
@@ -260,8 +382,8 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
             grupo centrado que el estímulo, y son un poco más grandes
             (Requisitos v7: "colocarlos en la parte del centro y aumentar
             un poco más su tamaño"). */}
-        <div className="w-full max-w-md">
-          <div className="relative min-h-[24vh]">
+        <div className="w-full" style={optionArea.outer}>
+          <div className="relative" style={optionArea.inner}>
             {trial.stimulus.options.map((option) => {
               const positionStyles: Record<string, string> = {
               'top-left': 'top-0 left-0',
@@ -277,10 +399,12 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
               return (
                 <button
                   key={`${option.color}-${option.position}`}
-                  onClick={() =>
+                  data-roi-color={option.color}
+                  onClick={(e) =>
                     handleOptionClick(
                       option.color as StroopColorName,
-                      option.position as RoiPosition
+                      option.position as RoiPosition,
+                      e.nativeEvent
                     )
                   }
                   disabled={feedbackFlash !== 'idle'}
@@ -320,10 +444,12 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
             return (
               <button
                 key={`${option.color}-${option.position}`}
-                onClick={() =>
+                data-roi-color={option.color}
+                onClick={(e) =>
                   handleOptionClick(
                     option.color as StroopColorName,
-                    option.position as RoiPosition
+                    option.position as RoiPosition,
+                    e.nativeEvent
                   )
                 }
                 disabled={feedbackFlash !== 'idle'}

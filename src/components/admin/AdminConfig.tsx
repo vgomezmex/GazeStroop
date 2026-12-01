@@ -28,6 +28,7 @@ const DEFAULT_CONFIG: ExperimentConfig = {
   blockInstructionDurationMs: 6000,
   practiceTrialsPerCondition: 2,
   practiceMinAccuracy: 0.5,
+  practiceEnabled: true,
   nasaTlxStep: 5,
   nasaTlxMethod: 'simple',
   excludeVisualDifficulty: true,
@@ -36,9 +37,11 @@ const DEFAULT_CONFIG: ExperimentConfig = {
   eyeTrackerType: 'gazepoint',
   eyeTrackerSamplingHz: 60,
   eyeTrackerBridgeUrl: process.env.NEXT_PUBLIC_EYETRACKER_BRIDGE_URL || 'ws://127.0.0.1:4243',
-  screenWidthCm: 34,
+  screenWidthCm: 52.5, // monitor de 24" del laboratorio, medido sin marco (Dr. Jarillo)
   viewingDistanceCm: 60,
-  consentVersion: '1.0',
+  optionAreaMaxWidthPx: 770, // v30: antes 448 (max-w-md)
+  optionAreaHeightVh: 34, // v30: antes 24
+  consentVersion: '1.1',
   studyName: 'Stroop Eye-Tracking',
   sampleSizeTarget: 100,
   researcherName: '',
@@ -374,6 +377,21 @@ export default function AdminConfig() {
               </div>
             </div>
 
+            <div className="flex items-center justify-between rounded-lg border p-4">
+              <div className="space-y-0.5">
+                <Label htmlFor="practiceEnabled">Realizar etapa de práctica</Label>
+                <p className="text-xs text-muted-foreground">
+                  Si se desactiva, tras las instrucciones se pasa directo a la línea base pupilar. Cada
+                  sesión guarda si hubo práctica. Sin práctica, parte del aprendizaje cae en los primeros
+                  bloques. Mantén el mismo ajuste para todos los participantes del estudio.
+                </p>
+              </div>
+              <Switch
+                id="practiceEnabled"
+                checked={config.practiceEnabled}
+                onCheckedChange={(v) => update('practiceEnabled', v)}
+              />
+            </div>
             <div className="space-y-2">
               <Label htmlFor="practiceMinAccuracy">Precisión mínima en práctica</Label>
               <Input
@@ -382,6 +400,7 @@ export default function AdminConfig() {
                 min={0}
                 max={1}
                 step={0.1}
+                disabled={!config.practiceEnabled}
                 value={config.practiceMinAccuracy}
                 onChange={(e) => update('practiceMinAccuracy', Math.max(0, Math.min(1, parseFloat(e.target.value) || 0)))}
               />
@@ -507,7 +526,7 @@ export default function AdminConfig() {
                   type="number"
                   min={1}
                   value={config.screenWidthCm}
-                  onChange={(e) => update('screenWidthCm', parseFloat(e.target.value) || 34)}
+                  onChange={(e) => update('screenWidthCm', parseFloat(e.target.value) || 52.5)}
                 />
               </div>
               <div className="space-y-2">
@@ -520,11 +539,45 @@ export default function AdminConfig() {
                   onChange={(e) => update('viewingDistanceCm', parseFloat(e.target.value) || 60)}
                 />
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="optionAreaMaxWidthPx">Ancho del área de opciones (px)</Label>
+                <Input
+                  id="optionAreaMaxWidthPx"
+                  type="number"
+                  min={300}
+                  max={1400}
+                  value={config.optionAreaMaxWidthPx}
+                  onChange={(e) => update('optionAreaMaxWidthPx', parseFloat(e.target.value) || 770)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="optionAreaHeightVh">Alto del área de opciones (% de la pantalla)</Label>
+                <Input
+                  id="optionAreaHeightVh"
+                  type="number"
+                  min={15}
+                  max={60}
+                  value={config.optionAreaHeightVh}
+                  onChange={(e) => update('optionAreaHeightVh', parseFloat(e.target.value) || 34)}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground sm:col-span-2">
+                Separación de las 4 opciones de respuesta: más ancho/alto = el puntero recorre más
+                distancia, y los tiempos de respuesta suben. Valor anterior a v30: 448 px y 24%.
+                Cada sesión guarda los valores usados. No los cambies a mitad del estudio.
+              </p>
               <p className="text-xs text-muted-foreground sm:col-span-2">
                 Gazepoint Control no reporta el error de calibración en grados — solo como fracción de
                 pantalla. Estos dos valores se usan para convertirlo a grados de ángulo visual; mídelos
-                en tu laboratorio para mayor precisión.
+                en tu laboratorio para mayor precisión. Cada sesión guarda los valores usados y se
+                exportan en el CSV de contexto.
               </p>
+              {config.screenWidthCm === 34 && (
+                <p className="text-xs text-amber-600 sm:col-span-2 border border-amber-500/40 rounded-md px-2 py-1">
+                  El ancho de pantalla está en 34 cm, que es el valor por defecto. Si no corresponde
+                  a la pantalla real, el error de calibración en grados se estimará mal.
+                </p>
+              )}
             </div>
           </CardContent>
         </Card>

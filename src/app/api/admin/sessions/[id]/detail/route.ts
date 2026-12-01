@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/adminAuth';
+import { computeInterferenceMetrics, computeInterferenceByTest, summarizeInterference, computeValidityMetrics, selectRts } from '@/lib/stroopMetrics';
 
 // ============================================================
 // Helper stats functions
@@ -52,6 +53,22 @@ export async function GET(
       return NextResponse.json({ error: 'Sesión no encontrada' }, { status: 404 });
     }
 
+    // AGREGADO (observación real de campo, Dr. Jarillo): el panel mostraba
+    // "Calidad de Datos" / "Datos válidos" con un ícono de ojo, pero ese
+    // número es puramente conductual (ensayos correctos/omisión) — en
+    // ningún lugar del panel se veía la validez REAL de la señal ocular
+    // (mirada/pupila). Un investigador podía ver "99.5% datos válidos" en
+    // una sesión con la mirada perdida 76% del tiempo, sin ninguna forma de
+    // notarlo sin exportar el CSV de QC aparte. Se agrega aquí la validez
+    // real de eye tracking para esta sesión, calculada con la misma función
+    // que ya usa el CSV de QC (src/lib/stroopMetrics.ts) — ver bug
+    // relacionado ahí mismo sobre pupil_physical_validity.
+    const eyeTrackingSamples = await db.eyeTrackingSample.findMany({
+      where: { sessionId: id },
+      select: { fpogValid: true, lpv: true, rpv: true, lpmmValid: true, rpmmValid: true },
+    });
+    const eyeTrackingValidity = computeValidityMetrics(eyeTrackingSamples);
+
     // Get anticipatory threshold from config
     let anticipatoryThreshold = 200;
     try {
@@ -98,9 +115,8 @@ export async function GET(
       const omissions = bTrials.filter((t) => t.isOmission).length;
       const total = bTrials.length;
 
-      const validRts = bTrials
-        .filter((t) => t.reactionTimeMs != null && t.reactionTimeMs >= anticipatoryThreshold && !t.isOmission)
-        .map((t) => t.reactionTimeMs!);
+      // v32: RT solo con ensayos CORRECTOS (ver selectRts en stroopMetrics.ts).
+      const validRts = selectRts(bTrials, anticipatoryThreshold, true);
 
       const rtMean = validRts.length > 0 ? validRts.reduce((a, b) => a + b, 0) / validRts.length : 0;
       const rtMedian = computeMedian(validRts);
@@ -132,36 +148,24 @@ export async function GET(
     });
 
     // ---- Interference metrics ----
-    const allCongruentRts: number[] = [];
-    const allIncongruentRts: number[] = [];
-    const allCongruentAcc: number[] = [];
-    const allIncongruentAcc: number[] = [];
+    // BUG CORREGIDO (observación real de campo, Dr. Jarillo — confirmado con
+    // datos reales: +233ms en el reporte final del participante vs +243ms
+    // en este panel): esta era una 5ta copia del cálculo de interferencia,
+    // y promediaba el RT de ensayos correctos E incorrectos, mientras el
+    // reporte final (useAppStore.ts) solo promedia correctos. Ahora usa la
+    // misma función compartida que el resto del sistema — ver
+    // src/lib/stroopMetrics.ts para el detalle completo.
+    const {
+      interferenceStroop: interferenceIndex,
+      interferenceRelative: relativeInterference,
+      accuracyCost,
+    } = computeInterferenceMetrics(trials, anticipatoryThreshold);
 
-    for (const trial of trials) {
-      const isAnt = trial.reactionTimeMs != null && trial.reactionTimeMs < anticipatoryThreshold;
-      if (isAnt || trial.isOmission) continue;
-
-      if (trial.congruency === 'congruent') {
-        if (trial.reactionTimeMs != null) allCongruentRts.push(trial.reactionTimeMs);
-        allCongruentAcc.push(trial.accuracy === 'correct' ? 1 : 0);
-      } else if (trial.congruency === 'incongruent') {
-        if (trial.reactionTimeMs != null) allIncongruentRts.push(trial.reactionTimeMs);
-        allIncongruentAcc.push(trial.accuracy === 'correct' ? 1 : 0);
-      }
-    }
-
-    const congruentMeanRt = allCongruentRts.length > 0
-      ? allCongruentRts.reduce((a, b) => a + b, 0) / allCongruentRts.length : 0;
-    const incongruentMeanRt = allIncongruentRts.length > 0
-      ? allIncongruentRts.reduce((a, b) => a + b, 0) / allIncongruentRts.length : 0;
-    const interferenceIndex = incongruentMeanRt - congruentMeanRt;
-    const relativeInterference = congruentMeanRt > 0
-      ? ((incongruentMeanRt - congruentMeanRt) / congruentMeanRt) * 100 : 0;
-    const congruentAccPct = allCongruentAcc.length > 0
-      ? allCongruentAcc.reduce((a, b) => a + b, 0) / allCongruentAcc.length * 100 : 0;
-    const incongruentAccPct = allIncongruentAcc.length > 0
-      ? allIncongruentAcc.reduce((a, b) => a + b, 0) / allIncongruentAcc.length * 100 : 0;
-    const accuracyCost = congruentAccPct - incongruentAccPct;
+    // v34: resumen por prueba (incongruente vs WORD) para mostrar en pantalla.
+    const interferenceSummary = summarizeInterference(
+      computeInterferenceByTest(trials, anticipatoryThreshold),
+      { interferenceStroop: interferenceIndex, interferenceRelative: relativeInterference }
+    );
 
     // ---- NASA-TLX ----
     const nasaTlx = session.nasaMentalDemand != null
@@ -238,6 +242,7 @@ export async function GET(
         interferenceIndex,
         relativeInterference,
         accuracyCost,
+        summary: interferenceSummary,
       },
       nasaTlx,
       dataQuality: {
@@ -246,6 +251,10 @@ export async function GET(
         excludedTrials,
         dataQualityPercent: session.dataQualityPercent ?? (totalTrials > 0 ? (validTrials / totalTrials) * 100 : 100),
       },
+      // Validez REAL de la señal ocular (mirada/pupila) — distinta de
+      // dataQuality de arriba, que es puramente conductual. Ver nota al
+      // inicio de este archivo.
+      eyeTrackingValidity,
       postEval,
       experience,
       researcherNotes,

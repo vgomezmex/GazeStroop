@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { demographicColumns } from '@/lib/demographics';
 
 export async function POST(request: NextRequest) {
   try {
@@ -61,6 +62,7 @@ export async function POST(request: NextRequest) {
         ...(exerciseLast3h && { exerciseLast3h }),
         ...(lastMealTime != null && { lastMealTime }),
         ...(locationComfort && { locationComfort }),
+        ...demographicColumns(body),
       },
     });
 
