@@ -60,6 +60,7 @@ model Participant {
   program                  String?
   programOther             String?
   semester                 String?
+  colorVision              String?
   indigenousSelfId         String?
   speaksIndigenousLanguage String?
   indigenousLanguage       String?
@@ -116,6 +117,9 @@ model Session {
   // v33: true = se hizo la etapa de práctica; false = se omitió (config.practiceEnabled
   // al crear la sesión). null = sesión anterior a v33 (la práctica era obligatoria).
   practiceEnabled           Boolean?
+  // v39: los 4 colores del experimento que tuvo esta sesión (JSON, p. ej.
+  // ["ROJO","AZUL","VERDE","AMARILLO"]). null = sesión anterior a v39 (paleta original).
+  experimentColors          String?
 
   // NASA-TLX (6 dimensiones 0-100)
   nasaMentalDemand         Int?
