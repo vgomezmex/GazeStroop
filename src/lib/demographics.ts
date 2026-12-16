@@ -90,6 +90,14 @@ export const HIGH_SCHOOL_TYPES = [
   'Otro',
 ] as const
 
+export const COLOR_VISION_OPTIONS = [
+  'No',
+  'Sí, rojo-verde',
+  'Sí, azul-amarillo',
+  'Sí, otro tipo o no sé cuál',
+  'No lo sé',
+] as const
+
 export const GAME_HOURS = ['Ninguna', 'Menos de 2 horas', '2 a 5 horas', '6 a 10 horas', 'Más de 10 horas'] as const
 export const HANDEDNESS = ['Diestro/a', 'Zurdo/a', 'Ambidiestro/a'] as const
 export const MOUSE_HANDS = ['Derecha', 'Izquierda'] as const
@@ -100,6 +108,8 @@ export interface DemographicsFields {
   program: string
   programOther: string
   semester: string
+  /** Daltonismo (deficiencia en la visión de colores); se pregunta en la Sección B. */
+  colorVision: string
   indigenousSelfId: string
   speaksIndigenousLanguage: string
   indigenousLanguage: string
@@ -122,6 +132,7 @@ export const EMPTY_DEMOGRAPHICS: DemographicsFields = {
   program: '',
   programOther: '',
   semester: '',
+  colorVision: '',
   indigenousSelfId: '',
   speaksIndigenousLanguage: '',
   indigenousLanguage: '',
@@ -178,7 +189,7 @@ const s = (v: unknown) => (v == null ? '' : String(v))
 /** Encabezados para los CSV (sin acentos). El municipio solo va si includeMunicipality. */
 export function demographicHeaders(includeMunicipality: boolean): string[] {
   return [
-    'Nivel_programa', 'Programa', 'Area_programa', 'Semestre',
+    'Nivel_programa', 'Programa', 'Area_programa', 'Semestre', 'Daltonismo',
     'Autoadscripcion_indigena', 'Habla_lengua_indigena', 'Lengua_indigena', 'Espanol_primera_lengua',
     ...(includeMunicipality ? ['Municipio_origen'] : []),
     'Estado_origen', 'Localidad_origen_tipo',
@@ -191,7 +202,7 @@ export function demographicHeaders(includeMunicipality: boolean): string[] {
 export function demographicValues(p: P, includeMunicipality: boolean): string[] {
   const program = s(p?.program) || s(p?.programOther)
   return [
-    s(p?.programLevel), program, programArea(s(p?.program)), s(p?.semester),
+    s(p?.programLevel), program, programArea(s(p?.program)), s(p?.semester), s(p?.colorVision),
     s(p?.indigenousSelfId), s(p?.speaksIndigenousLanguage), s(p?.indigenousLanguage), s(p?.spanishFirstLanguage),
     ...(includeMunicipality ? [s(p?.originMunicipality)] : []),
     s(p?.originState), s(p?.originLocalityType),

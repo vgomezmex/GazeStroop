@@ -13,13 +13,13 @@ import {
   type StroopColorName,
   type PracticeColorName,
   type RoiPosition,
-  STROOP_COLORS,
   PRACTICE_COLORS,
   PRACTICE_CONFIG,
   AVAILABLE_BLOCKS,
   DEFAULT_BLOCK_ORDER,
 } from '@/types/experiment'
 import { EMPTY_DEMOGRAPHICS } from '@/lib/demographics'
+import { paletteFromNames, parseExperimentColors, DEFAULT_EXPERIMENT_COLORS } from '@/lib/colors'
 import type { MouseSummary, MousePoint } from '@/lib/mouseTracking'
 import { computeInterferenceMetrics, computeInterferenceByTest, summarizeInterference } from '@/lib/stroopMetrics'
 
@@ -33,14 +33,14 @@ const EMPTY_PARTICIPANT: ParticipantFormData = {
   visualDifficulty: 'No',
   visualDifficultyDesc: '',
   hoursSleepLastNight: null,
-  sleepQuality: 5,
-  currentRestLevel: 5,
-  currentFatigueLevel: 5,
-  stateFatigue: 5,
-  stateStress: 5,
-  stateSleepiness: 5,
-  stateMotivation: 5,
-  stateConcentration: 5,
+  sleepQuality: null,
+  currentRestLevel: null,
+  currentFatigueLevel: null,
+  stateFatigue: null,
+  stateStress: null,
+  stateSleepiness: null,
+  stateMotivation: null,
+  stateConcentration: null,
   caffeineLast3h: 'No',
   caffeineType: '',
   caffeineAmount: '',
@@ -87,7 +87,8 @@ function generateBalancedTrialsForBlock(
   condition: string,
   congruency: Congruency,
   count: number,
-  isPractice: boolean
+  isPractice: boolean,
+  experimentColors: string[]
 ): TrialData[] {
   const blockDef = AVAILABLE_BLOCKS[condition as Condition]
   if (!blockDef) return []
@@ -99,7 +100,7 @@ function generateBalancedTrialsForBlock(
   // experimento — nunca los de PRACTICE_COLORS (Rosa/Naranja/Morado/Negro),
   // que es justamente el conjunto pensado para que el participante no
   // memorice asociaciones antes de la prueba real.
-  const palette = isPractice ? PRACTICE_COLORS : STROOP_COLORS
+  const palette = isPractice ? PRACTICE_COLORS : paletteFromNames(experimentColors)
   const colors = palette.map(c => c.name)
   const positions: RoiPosition[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
   const perColor = Math.floor(count / colors.length)
@@ -434,7 +435,7 @@ interface AppStore {
   setNasaTlx: (data: NasaTlxData) => void
 
   // --- Post-experiment ---
-  sectionJ: { difficultyPerceived: number; concentrationRequired: number; postFatigue: number; postStress: number; difficultyResponding: number }
+  sectionJ: { difficultyPerceived: number | null; concentrationRequired: number | null; postFatigue: number | null; postStress: number | null; difficultyResponding: number | null }
   sectionK: { testClear: string; instructionsClear: string; timeSufficient: string; hadDistractions: string; distractionDescription: string; hadTechnicalIssues: string; technicalIssueDesc: string; additionalComments: string }
   sectionL: { excessiveHeadMovement: string; trackingProblems: string; calibStable: string; interruptions: string; followedInstructions: string; excludedFromAnalysis: boolean; exclusionReason: string }
   setSectionJ: (data: Partial<AppStore['sectionJ']>) => void
@@ -450,6 +451,7 @@ interface AppStore {
 
 const DEFAULT_CONFIG: ExperimentConfig = {
   blockOrder: [...DEFAULT_BLOCK_ORDER],
+  experimentColors: [...DEFAULT_EXPERIMENT_COLORS],
   trialsPerBlock: 40,
   maxExposureMs: 2000,
   interTrialIntervalMs: 1000,
@@ -559,7 +561,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     for (const block of blocks) {
       expTrials.push(...generateBalancedTrialsForBlock(
-        block.blockOrder, block.condition, block.congruency, count, false
+        block.blockOrder, block.condition, block.congruency, count, false, parseExperimentColors(state.config.experimentColors)
       ))
     }
 
@@ -580,7 +582,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     for (const block of blocks) {
       pracTrials.push(...generateBalancedTrialsForBlock(
-        block.blockOrder, block.condition, block.congruency, trialsPerBlock, true
+        block.blockOrder, block.condition, block.congruency, trialsPerBlock, true, []
       ))
     }
 
@@ -759,7 +761,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setNasaTlx: (data) => set({ nasaTlx: data }),
 
   // --- Post-experiment ---
-  sectionJ: { difficultyPerceived: 5, concentrationRequired: 5, postFatigue: 5, postStress: 5, difficultyResponding: 5 },
+  sectionJ: { difficultyPerceived: null, concentrationRequired: null, postFatigue: null, postStress: null, difficultyResponding: null },
   sectionK: { testClear: 'Sí', instructionsClear: 'Sí', timeSufficient: 'Sí', hadDistractions: 'No', distractionDescription: '', hadTechnicalIssues: 'No', technicalIssueDesc: '', additionalComments: '' },
   sectionL: { excessiveHeadMovement: 'No', trackingProblems: 'No', calibStable: 'Sí', interruptions: 'No', followedInstructions: 'Sí', excludedFromAnalysis: false, exclusionReason: '' },
   setSectionJ: (data) => set((s) => ({ sectionJ: { ...s.sectionJ, ...data } })),
@@ -848,7 +850,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     practiceTrialIndex: 0,
     practiceResults: { correct: 0, incorrect: 0, omissions: 0, total: 0 },
     nasaTlx: null,
-    sectionJ: { difficultyPerceived: 5, concentrationRequired: 5, postFatigue: 5, postStress: 5, difficultyResponding: 5 },
+    sectionJ: { difficultyPerceived: null, concentrationRequired: null, postFatigue: null, postStress: null, difficultyResponding: null },
     sectionK: { testClear: 'Sí', instructionsClear: 'Sí', timeSufficient: 'Sí', hadDistractions: 'No', distractionDescription: '', hadTechnicalIssues: 'No', technicalIssueDesc: '', additionalComments: '' },
     sectionL: { excessiveHeadMovement: 'No', trackingProblems: 'No', calibStable: 'Sí', interruptions: 'No', followedInstructions: 'Sí', excludedFromAnalysis: false, exclusionReason: '' },
     appState: 'HOME',

@@ -3,6 +3,7 @@
 import { useAppStore } from '@/stores/useAppStore'
 import { useEffect } from 'react'
 import { DEFAULT_BLOCK_ORDER, type ExperimentConfig } from '@/types/experiment'
+import { DEFAULT_EXPERIMENT_COLORS, parseExperimentColors } from '@/lib/colors'
 
 // Admin
 import AdminAuth from '@/components/admin/AdminAuth'
@@ -36,6 +37,7 @@ import HomeScreen from '@/components/shared/HomeScreen'
 
 const DEFAULT_CONFIG: ExperimentConfig = {
   blockOrder: [...DEFAULT_BLOCK_ORDER],
+  experimentColors: [...DEFAULT_EXPERIMENT_COLORS],
   trialsPerBlock: 40,
   maxExposureMs: 2000,
   interTrialIntervalMs: 1000,
@@ -75,6 +77,8 @@ function deserializeConfig(data: Record<string, string>): ExperimentConfig {
         const parsed = JSON.parse(value)
         if (Array.isArray(parsed)) config.blockOrder = parsed
       } catch { /* keep default */ }
+    } else if (typedKey === 'experimentColors') {
+      config.experimentColors = parseExperimentColors(value)
     } else if (typedKey === 'nasaTlxMethod') {
       if (value === 'simple' || value === 'weighted') config.nasaTlxMethod = value
     } else if (typeof config[typedKey] === 'boolean') {

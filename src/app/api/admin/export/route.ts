@@ -15,6 +15,15 @@ import {
 import { detectBlinks, type BlinkMetrics } from '@/lib/blinks';
 import { demographicHeaders, demographicValues } from '@/lib/demographics';
 
+// v39: paleta del experimento de la sesión, p. ej. "ROJO|AZUL|VERDE|AMARILLO".
+// Vacío = sesión anterior a v39 (paleta original: ROJO|AZUL|VERDE|CAFE).
+function paletteValue(session: { experimentColors?: string | null }): string {
+  try {
+    const v = session.experimentColors ? JSON.parse(session.experimentColors) : null;
+    return Array.isArray(v) ? v.join('|') : '';
+  } catch { return ''; }
+}
+
 const PERSONAL_FIELDS = [
   'fullName', 'age', 'sex', 'education', 'computerHoursPerDay',
   'glassesUse', 'visualDifficulty', 'visualDifficultyDesc',
@@ -212,7 +221,7 @@ async function generateIndividualCsv(sessionId: string): Promise<string> {
     // iniciación no es confiable en ese ensayo); 0 = quieto; vacío = no se sabe.
     'Mouse_en_movimiento_al_inicio', 'Mouse_vel_previa_px_s',
     // v37: contexto académico y sociocultural (se repite en cada fila).
-    ...demographicHeaders(false),
+    ...demographicHeaders(false), 'Colores_experimento',
   ];
 
   const lines: string[] = [headers.map(escapeCsv).join(',')];
@@ -317,7 +326,7 @@ async function generateIndividualCsv(sessionId: string): Promise<string> {
       trial?.mousePathLengthPx ?? '',
       trial?.mouseMovingAtOnset == null ? '' : trial.mouseMovingAtOnset ? 1 : 0,
       trial?.mousePreOnsetSpeedPxS ?? '',
-      ...demographicValues(p, false),
+      ...demographicValues(p, false), paletteValue(session),
     ];
     lines.push(row.map((v) => escapeCsv(String(v))).join(','));
   }
@@ -433,7 +442,7 @@ async function generateStatisticalCsv(subjectIdsFilter?: string | null): Promise
     // arriba son solo con ensayos correctos) y marca de ensayo posterior a un error.
     'rt_media_todos_bloque', 'rt_mediano_todos_bloque', 'post_error',
     // v37
-    ...demographicHeaders(false).map((h) => h.toLowerCase()),
+    ...demographicHeaders(false).map((h) => h.toLowerCase()), 'colores_experimento',
   ];
 
   const lines: string[] = [headers.map(escapeCsv).join(',')];
@@ -531,7 +540,7 @@ async function generateStatisticalCsv(subjectIdsFilter?: string | null): Promise
         session.excludedFromAnalysis ? 1 : 0, session.exclusionReason ?? '',
         Math.round(bs.rtMeanAll), Math.round(bs.rtMedianAll),
         postErrors[(trialIndex.get(trial.id) as number | undefined) ?? -1] ? 1 : 0,
-        ...demographicValues(p, false),
+        ...demographicValues(p, false), paletteValue(session),
       ];
       lines.push(row.map(v => escapeCsv(String(v ?? ''))).join(','));
     }
@@ -785,7 +794,7 @@ async function generateMlSubjectContextCsv(subjectIdsFilter?: string | null): Pr
     'investigador_interrupciones', 'investigador_sigio_instrucciones',
     'excluido_analisis', 'razon_exclusion',
     // v37
-    ...demographicHeaders(false).map((h) => h.toLowerCase()),
+    ...demographicHeaders(false).map((h) => h.toLowerCase()), 'colores_experimento',
   ];
   const lines: string[] = [headers.map(escapeCsv).join(',')];
 
@@ -810,7 +819,7 @@ async function generateMlSubjectContextCsv(subjectIdsFilter?: string | null): Pr
       session.researcherExcessiveHead ?? '', session.researcherTrackingProbs ?? '', session.researcherCalibStable ?? '',
       session.researcherInterruptions ?? '', session.researcherFollowedInstr ?? '',
       session.excludedFromAnalysis ? 1 : 0, session.exclusionReason ?? '',
-      ...demographicValues(p, false),
+      ...demographicValues(p, false), paletteValue(session),
     ];
     lines.push(row.map((v) => escapeCsv(String(v))).join(','));
   }
@@ -905,7 +914,7 @@ async function generateMlBlockLevelCsv(subjectIdsFilter?: string | null): Promis
     // al aparecer el estímulo; aquí cuántos fueron.
     'mouse_ensayos_cursor_en_movimiento_n',
     // v37: contexto académico y sociocultural (de participante, se repite).
-    ...demographicHeaders(false).map((h) => h.toLowerCase()),
+    ...demographicHeaders(false).map((h) => h.toLowerCase()), 'colores_experimento',
   ];
   const lines: string[] = [headers.map(escapeCsv).join(',')];
 
@@ -993,7 +1002,7 @@ async function generateMlBlockLevelCsv(subjectIdsFilter?: string | null): Promis
         Math.round(computeMedian(rtsAll)),
         ...cleanInterferenceRow(testInterference),
         ...mouseBlockRow(blockTrials),
-        ...demographicValues(p, false),
+        ...demographicValues(p, false), paletteValue(session),
       ];
       lines.push(row.map((v) => escapeCsv(String(v))).join(','));
     }
@@ -1232,7 +1241,7 @@ async function generateCompleteCsv(subjectIdsFilter?: string | null): Promise<st
     'Neutral_RT_promedio_todos', 'Word_Test_RT_promedio_todos', 'Reverse_Stroop_RT_promedio_todos',
     'Color_Test_RT_promedio_todos', 'Stroop_Test_RT_promedio_todos',
     // v37: contexto académico y sociocultural (incluye municipio de origen).
-    ...demographicHeaders(true),
+    ...demographicHeaders(true), 'Colores_experimento',
   ];
 
   const conditions = ['NEUTRAL', 'WORD', 'REVERSE_STROOP', 'COLOR', 'STROOP'] as const;
@@ -1312,7 +1321,7 @@ async function generateCompleteCsv(subjectIdsFilter?: string | null): Promise<st
       escapeCsv(condMetrics['NEUTRAL'].rtMeanAll), escapeCsv(condMetrics['WORD'].rtMeanAll),
       escapeCsv(condMetrics['REVERSE_STROOP'].rtMeanAll), escapeCsv(condMetrics['COLOR'].rtMeanAll),
       escapeCsv(condMetrics['STROOP'].rtMeanAll),
-      ...demographicValues(p, true).map((v) => escapeCsv(v)),
+      ...demographicValues(p, true).map((v) => escapeCsv(v)), escapeCsv(paletteValue(session)),
     ];
     lines.push(row.join(','));
   }

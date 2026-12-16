@@ -13,7 +13,7 @@ import {
   SelectContent,
   SelectItem,
 } from '@/components/ui/select'
-import { Slider } from '@/components/ui/slider'
+import ScaleButtons from '@/components/shared/ScaleButtons'
 import { Textarea } from '@/components/ui/textarea'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Separator } from '@/components/ui/separator'
@@ -30,10 +30,11 @@ import {
   Save,
   GraduationCap,
 } from 'lucide-react'
+import { parseExperimentColors } from '@/lib/colors'
 import {
   PROGRAMS, PROGRAM_LEVELS, SEMESTERS, YES_NO_PNR, YES_NO_DK_PNR, INDIGENOUS_LANGUAGES,
   LOCALITY_TYPES, HIGH_SCHOOL_TYPES, GAME_HOURS, HANDEDNESS, MOUSE_HANDS, PREFER_NOT,
-  validateDemographics, demographicWarnings,
+  validateDemographics, demographicWarnings, COLOR_VISION_OPTIONS,
 } from '@/lib/demographics'
 import { toast } from 'sonner'
 
@@ -62,15 +63,24 @@ function validateSection(step: StepId, form: ReturnType<typeof useAppStore.getSt
     case 'B':
       if (!form.glassesUse) return 'Seleccione uso de lentes'
       if (!form.visualDifficulty) return 'Seleccione si tiene dificultad visual'
+      if (!form.colorVision) return 'Indique si tiene daltonismo (dificultad para distinguir colores)'
       if (form.visualDifficulty === 'Sí' && !form.visualDifficultyDesc.trim())
         return 'Describa la dificultad visual'
       return null
     case 'C':
       if (form.hoursSleepLastNight === null || form.hoursSleepLastNight < 0 || form.hoursSleepLastNight > 24)
         return 'Ingrese horas de sueño válidas (0-24)'
+      if (form.sleepQuality === null) return 'Elija un número para la calidad del sueño'
+      if (form.currentRestLevel === null) return 'Elija un número para el nivel de descanso'
+      if (form.currentFatigueLevel === null) return 'Elija un número para el nivel de cansancio'
       return null
     case 'D':
-      return null // all sliders have defaults
+      // v39: las escalas ya no arrancan con un valor; hay que elegir uno en cada una.
+      if (
+        form.stateFatigue === null || form.stateStress === null || form.stateSleepiness === null ||
+        form.stateMotivation === null || form.stateConcentration === null
+      ) return 'Elija un número en cada una de las cinco escalas'
+      return null
     case 'E':
       if (form.caffeineLast3h === 'Sí') {
         if (!form.caffeineType.trim()) return 'Indique el tipo de cafeína'
@@ -87,7 +97,7 @@ function validateSection(step: StepId, form: ReturnType<typeof useAppStore.getSt
   }
 }
 
-// --- Slider row component ---
+// --- Fila de escala 0-10 por casillas (v39: antes era un deslizador) ---
 function SliderField({
   label,
   value,
@@ -95,9 +105,13 @@ function SliderField({
   min = 0,
   max = 10,
   step = 1,
+  lowLabel,
+  highLabel,
 }: {
   label: string
-  value: number
+  lowLabel?: string
+  highLabel?: string
+  value: number | null
   onChange: (v: number) => void
   min?: number
   max?: number
@@ -106,23 +120,21 @@ function SliderField({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <Label className="text-sm">{label}</Label>
+        <Label className="text-sm">{label} *</Label>
         <Badge variant="outline" className="font-mono text-xs tabular-nums">
-          {value}
+          {value ?? '—'}
         </Badge>
       </div>
-      <div className="flex items-center gap-3">
-        <span className="text-xs text-neutral-400 w-4 text-right">{min}</span>
-        <Slider
-          value={[value]}
-          onValueChange={([v]) => onChange(v)}
-          min={min}
-          max={max}
-          step={step}
-          className="flex-1"
-        />
-        <span className="text-xs text-neutral-400 w-6">{max}</span>
-      </div>
+      <ScaleButtons
+        value={value}
+        onChange={onChange}
+        min={min}
+        max={max}
+        step={step}
+        ariaLabel={label}
+        lowLabel={lowLabel ?? `${min} = nada`}
+        highLabel={highLabel ?? `${max} = muchísimo`}
+      />
     </div>
   )
 }
@@ -257,6 +269,7 @@ export default function ParticipantForm() {
           optionAreaWidthPx: config.optionAreaMaxWidthPx,
           optionAreaHeightVh: config.optionAreaHeightVh,
           practiceEnabled: config.practiceEnabled,
+          experimentColors: parseExperimentColors(config.experimentColors),
         }),
       })
       const data = await res.json()
@@ -475,6 +488,19 @@ export default function ParticipantForm() {
                   </Select>
                 </div>
 
+                {/* Daltonismo (v39): el experimento se basa en colores */}
+                <ChoiceField
+                  label="¿Tiene daltonismo (dificultad para distinguir ciertos colores)? *"
+                  value={participantForm.colorVision}
+                  options={COLOR_VISION_OPTIONS}
+                  onChange={(v) => u('colorVision', v)}
+                />
+                {participantForm.colorVision.startsWith('Sí') && (
+                  <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    Gracias por avisar. La prueba usa colores; el investigador decidirá cómo continuar.
+                  </p>
+                )}
+
                 {/* Descripción de dificultad visual */}
                 {participantForm.visualDifficulty === 'Sí' && (
                   <div className="space-y-2 animate-in fade-in slide-in-from-top-2 duration-200">
@@ -529,11 +555,15 @@ export default function ParticipantForm() {
                 {/* Sliders */}
                 <SliderField
                   label="Calidad del sueño"
+                  lowLabel="0 = muy mala"
+                  highLabel="10 = excelente"
                   value={participantForm.sleepQuality}
                   onChange={(v) => u('sleepQuality', v)}
                 />
                 <SliderField
                   label="Nivel de descanso"
+                  lowLabel="0 = nada descansado/a"
+                  highLabel="10 = muy descansado/a"
                   value={participantForm.currentRestLevel}
                   onChange={(v) => u('currentRestLevel', v)}
                 />

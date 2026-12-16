@@ -16,11 +16,11 @@ import {
 } from '@/lib/mouseTracking'
 import { useEyeTracker } from '@/hooks/useEyeTracker'
 import {
-  STROOP_COLORS,
   type StroopColorName,
   type RoiPosition,
   type TrialData,
 } from '@/types/experiment'
+import { COLOR_CATALOG } from '@/lib/colors'
 import { Badge } from '@/components/ui/badge'
 import { Timer } from 'lucide-react'
 
@@ -391,7 +391,7 @@ function TrialView({ trial, blockLabel, blockCondition, trialNumber, totalTrials
               'bottom-left': 'bottom-0 left-0',
               'bottom-right': 'bottom-0 right-0',
             }
-            const colorObj = STROOP_COLORS.find((c) => c.name === option.color)
+            const colorObj = COLOR_CATALOG.find((c) => c.name === option.color)
             const isThisCorrect = option.color === trial.stimulus.correctAnswer
 
             if (isColorTest) {

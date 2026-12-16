@@ -3,7 +3,7 @@
 import { useAppStore } from '@/stores/useAppStore'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Slider } from '@/components/ui/slider'
+import ScaleButtons from '@/components/shared/ScaleButtons'
 import { Label } from '@/components/ui/label'
 import { ClipboardList } from 'lucide-react'
 
@@ -46,11 +46,10 @@ const SLIDERS: SliderItem[] = [
 export default function PostExperimentJ() {
   const { sectionJ, setSectionJ, setAppState } = useAppStore()
 
-  const handleValueChange = (key: SectionJKey, val: number[]) => {
-    setSectionJ({ [key]: val[0] })
-  }
+  const unanswered = SLIDERS.filter((i) => sectionJ[i.key] === null).length
 
   const handleSave = () => {
+    if (unanswered > 0) return
     setAppState('PARTICIPANT_EXPERIENCE_K')
   }
 
@@ -66,7 +65,7 @@ export default function PostExperimentJ() {
             Evaluación Global Post-Experimento
           </h1>
           <p className="text-sm text-neutral-500 max-w-md mx-auto">
-            Valore los siguientes aspectos de su experiencia (0 a 10)
+            Valore los siguientes aspectos de su experiencia (0 a 10). Toque el número que corresponda.
           </p>
         </div>
 
@@ -80,22 +79,20 @@ export default function PostExperimentJ() {
                     {item.label}
                   </Label>
                   <span className="text-sm font-bold text-amber-600 bg-amber-50 px-2.5 py-0.5 rounded-full">
-                    {sectionJ[item.key]}
+                    {sectionJ[item.key] ?? '—'}
                   </span>
                 </div>
                 <p className="text-sm text-neutral-500">{item.description}</p>
-                <Slider
-                  value={[sectionJ[item.key]]}
-                  onValueChange={(v) => handleValueChange(item.key, v)}
+                <ScaleButtons
+                  value={sectionJ[item.key]}
+                  onChange={(v) => setSectionJ({ [item.key]: v })}
                   min={0}
                   max={10}
                   step={1}
-                  className="w-full"
+                  lowLabel="Nada"
+                  highLabel="Muchísimo"
+                  ariaLabel={item.label}
                 />
-                <div className="flex justify-between text-xs text-neutral-400">
-                  <span>Nada</span>
-                  <span>Muchísimo</span>
-                </div>
               </CardContent>
             </Card>
           ))}
@@ -103,8 +100,14 @@ export default function PostExperimentJ() {
 
         {/* Save button */}
         <div className="flex justify-end pt-2">
+          {unanswered > 0 && (
+            <p className="text-sm text-neutral-500 self-center mr-4">
+              Falta contestar {unanswered} {unanswered === 1 ? 'pregunta' : 'preguntas'}
+            </p>
+          )}
           <Button
             onClick={handleSave}
+            disabled={unanswered > 0}
             className="bg-amber-600 hover:bg-amber-700 text-white"
           >
             Guardar y Continuar

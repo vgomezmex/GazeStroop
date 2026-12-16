@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { demographicColumns } from '@/lib/demographics';
+import { validateExperimentColors } from '@/lib/colors';
 
 function generateStudyCode(): string {
   const now = Date.now();
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
       consentVersion,
       calibrationStatus, calibrationErrorDeg, calibrationTimestamp,
       calibrationScreenWidthCm, calibrationViewingDistCm,
-      optionAreaWidthPx, optionAreaHeightVh, practiceEnabled,
+      optionAreaWidthPx, optionAreaHeightVh, practiceEnabled, experimentColors,
     } = body;
 
     // Generate a unique study code
@@ -87,6 +88,10 @@ export async function POST(request: NextRequest) {
           optionAreaWidthPx: optionAreaWidthPx != null ? Number(optionAreaWidthPx) : null,
           optionAreaHeightVh: optionAreaHeightVh != null ? Number(optionAreaHeightVh) : null,
           practiceEnabled: typeof practiceEnabled === 'boolean' ? practiceEnabled : null,
+          // v39: solo se guarda una paleta válida (4 colores del catálogo, sin los de práctica).
+          experimentColors: Array.isArray(experimentColors) && validateExperimentColors(experimentColors) === null
+            ? JSON.stringify(experimentColors)
+            : null,
         },
       });
 

@@ -25,7 +25,9 @@ export const PRACTICE_COLORS = [
   { name: 'NEGRO', hex: '#000000' },
 ] as const
 
-export type StroopColorName = (typeof STROOP_COLORS)[number]['name']
+// v39: la paleta del experimento es configurable (ver src/lib/colors.ts), así que
+// el nombre del color ya no es una unión fija de 4 valores.
+export type StroopColorName = string
 export type PracticeColorName = (typeof PRACTICE_COLORS)[number]['name']
 export type RoiPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 
@@ -182,6 +184,9 @@ export interface ExperimentConfig {
   maxExposureMs: number
   interTrialIntervalMs: number
   blockInstructionDurationMs: number
+  // v39: los 4 colores del experimento real (nombres del catálogo, en orden).
+  // La práctica usa siempre PRACTICE_COLORS.
+  experimentColors: string[]
   // Practice
   practiceTrialsPerCondition: number
   practiceMinAccuracy: number
@@ -243,15 +248,15 @@ export interface ParticipantFormData {
   visualDifficultyDesc: string
   // Sección C
   hoursSleepLastNight: number | null
-  sleepQuality: number
-  currentRestLevel: number
-  currentFatigueLevel: number
+  sleepQuality: number | null
+  currentRestLevel: number | null
+  currentFatigueLevel: number | null
   // Sección D
-  stateFatigue: number
-  stateStress: number
-  stateSleepiness: number
-  stateMotivation: number
-  stateConcentration: number
+  stateFatigue: number | null
+  stateStress: number | null
+  stateSleepiness: number | null
+  stateMotivation: number | null
+  stateConcentration: number | null
   // Sección E
   caffeineLast3h: string
   caffeineType: string
@@ -267,6 +272,7 @@ export interface ParticipantFormData {
   program: string
   programOther: string
   semester: string
+  colorVision: string
   indigenousSelfId: string
   speaksIndigenousLanguage: string
   indigenousLanguage: string

@@ -3,13 +3,14 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { useAppStore } from '@/stores/useAppStore'
 import { optionAreaStyles } from '@/lib/optionLayout'
-import { PRACTICE_CONFIG, STROOP_COLORS, PRACTICE_COLORS, type TrialData, type StroopColorName, type RoiPosition } from '@/types/experiment'
+import { PRACTICE_CONFIG, type TrialData, type StroopColorName, type RoiPosition } from '@/types/experiment'
+import { COLOR_CATALOG, instructionExamples, parseExperimentColors } from '@/lib/colors'
 
 // Los ensayos de práctica usan PRACTICE_COLORS (Rosa/Naranja/Morado/Negro),
-// nunca STROOP_COLORS — ver fix en useAppStore.ts (generateBalancedTrialsForBlock).
+// nunca los del experimento — ver fix en useAppStore.ts (generateBalancedTrialsForBlock).
 // Esta tabla combinada permite resolver el hex de cualquier color que venga
 // en trial.stimulus sin asumir de cuál de las dos paletas proviene.
-const ALL_COLORS: ReadonlyArray<{ name: string; hex: string }> = [...STROOP_COLORS, ...PRACTICE_COLORS]
+const ALL_COLORS: ReadonlyArray<{ name: string; hex: string }> = COLOR_CATALOG
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { CheckCircle2, XCircle, RotateCcw, ArrowRight, Target, Clock, BookOpen } from 'lucide-react'
@@ -36,6 +37,8 @@ function PracticeBlockIntro({
   condition: string
   onStart: () => void
 }) {
+  const experimentColors = useAppStore((s) => s.config.experimentColors)
+  const ex = instructionExamples(parseExperimentColors(experimentColors))
   const congruencyColor =
     condition === 'NEUTRAL'
       ? 'text-sky-600 bg-sky-50 border-sky-200'
@@ -92,55 +95,55 @@ function PracticeBlockIntro({
                   <>
                     <div className="inline-flex items-center justify-center rounded-lg border-2 border-neutral-200 bg-white px-8 py-5">
                       <span className="text-4xl font-black tracking-tight" style={{ color: '#000000' }}>
-                        VERDE
+                        {ex.c.name}
                       </span>
                     </div>
                     <p className="text-sm text-neutral-700 font-medium">
-                      Respuesta correcta: VERDE (la palabra dice VERDE)
+                      Respuesta correcta: {ex.c.name} (la palabra dice {ex.c.name})
                     </p>
                   </>
                 )}
                 {condition === 'NEUTRAL' && (
                   <>
                     <div className="inline-flex items-center justify-center rounded-lg border-2 border-neutral-200 bg-white px-8 py-5">
-                      <span className="text-4xl font-black tracking-tight" style={{ color: STROOP_COLORS[1].hex }}>
+                      <span className="text-4xl font-black tracking-tight" style={{ color: ex.b.hex }}>
                         XXXX
                       </span>
                     </div>
                     <p className="text-sm text-neutral-700 font-medium">
-                      Respuesta correcta: AZUL (color de la tinta, ignorar XXXX)
+                      Respuesta correcta: {ex.b.name} (color de la tinta, ignorar XXXX)
                     </p>
                   </>
                 )}
                 {condition === 'COLOR' && (
                   <>
-                    <div className="w-40 h-24 rounded-lg border-2 border-neutral-200" style={{ backgroundColor: STROOP_COLORS[2].hex }} />
+                    <div className="w-40 h-24 rounded-lg border-2 border-neutral-200" style={{ backgroundColor: ex.c.hex }} />
                     <p className="text-sm text-neutral-700 font-medium">
-                      Respuesta correcta: VERDE (el color del rectángulo es verde)
+                      Respuesta correcta: {ex.c.name} (el color del rectángulo es {ex.c.label})
                     </p>
                   </>
                 )}
                 {condition === 'REVERSE_STROOP' && (
                   <>
                     <div className="inline-flex items-center justify-center rounded-lg border-2 border-neutral-200 bg-white px-8 py-5">
-                      <span className="text-4xl font-black tracking-tight" style={{ color: STROOP_COLORS[3].hex }}>
-                        VERDE
+                      <span className="text-4xl font-black tracking-tight" style={{ color: ex.d.hex }}>
+                        {ex.c.name}
                       </span>
                     </div>
                     <p className="text-sm text-neutral-700 font-medium">
-                      Respuesta correcta: VERDE (leer la palabra, ignorar la tinta café)
+                      Respuesta correcta: {ex.c.name} (leer la palabra, ignorar la tinta {ex.d.label})
                     </p>
                   </>
                 )}
                 {condition === 'STROOP' && (
                   <>
                     <div className="inline-flex items-center justify-center rounded-lg border-2 border-neutral-200 bg-white px-8 py-5">
-                      <span className="text-4xl font-black tracking-tight" style={{ color: STROOP_COLORS[0].hex }}>
-                        VERDE
+                      <span className="text-4xl font-black tracking-tight" style={{ color: ex.a.hex }}>
+                        {ex.c.name}
                       </span>
                     </div>
                     <p className="text-sm text-neutral-700 font-medium">
-                      Respuesta correcta: ROJO (color de la tinta, ignorar la palabra)
+                      Respuesta correcta: {ex.a.name} (color de la tinta, ignorar la palabra)
                     </p>
                   </>
                 )}

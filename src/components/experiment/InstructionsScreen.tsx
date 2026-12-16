@@ -1,7 +1,7 @@
 'use client'
 
 import { useAppStore } from '@/stores/useAppStore'
-import { STROOP_COLORS } from '@/types/experiment'
+import { instructionExamples, parseExperimentColors } from '@/lib/colors'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { BookOpen, ArrowRight } from 'lucide-react'
@@ -9,6 +9,7 @@ import { BookOpen, ArrowRight } from 'lucide-react'
 export default function InstructionsScreen() {
   const setAppState = useAppStore((s) => s.setAppState)
   const config = useAppStore((s) => s.config)
+  const ex = instructionExamples(parseExperimentColors(config.experimentColors))
   const activeBlocks = useAppStore((s) => s.activeBlocks)
   const initExperimentTrials = useAppStore((s) => s.initExperimentTrials)
   const initPracticeTrials = useAppStore((s) => s.initPracticeTrials)
@@ -89,23 +90,23 @@ export default function InstructionsScreen() {
                         <>
                           <div className="inline-flex items-center justify-center rounded-lg border-2 border-neutral-200 bg-white px-8 py-5">
                             <span className="text-4xl font-black tracking-tight" style={{ color: '#000000' }}>
-                              VERDE
+                              {ex.c.name}
                             </span>
                           </div>
                           <p className="text-sm text-neutral-700 font-medium">
-                            Respuesta correcta: VERDE (la palabra dice VERDE)
+                            Respuesta correcta: {ex.c.name} (la palabra dice {ex.c.name})
                           </p>
                         </>
                       )}
                       {block.condition === 'NEUTRAL' && (
                         <>
                           <div className="inline-flex items-center justify-center rounded-lg border-2 border-neutral-200 bg-white px-8 py-5">
-                            <span className="text-4xl font-black tracking-tight" style={{ color: STROOP_COLORS[1].hex }}>
+                            <span className="text-4xl font-black tracking-tight" style={{ color: ex.b.hex }}>
                               XXXX
                             </span>
                           </div>
                           <p className="text-sm text-neutral-700 font-medium">
-                            Respuesta correcta: AZUL (color de la tinta, ignorar XXXX)
+                            Respuesta correcta: {ex.b.name} (color de la tinta, ignorar XXXX)
                           </p>
                         </>
                       )}
@@ -113,10 +114,10 @@ export default function InstructionsScreen() {
                         <>
                           <div
                             className="w-40 h-24 rounded-lg border-2 border-neutral-200"
-                            style={{ backgroundColor: STROOP_COLORS[2].hex }}
+                            style={{ backgroundColor: ex.c.hex }}
                           />
                           <p className="text-sm text-neutral-700 font-medium">
-                            Respuesta correcta: VERDE (el color del rectángulo es verde)
+                            Respuesta correcta: {ex.c.name} (el color del rectángulo es {ex.c.label})
                           </p>
                         </>
                       )}
@@ -125,25 +126,25 @@ export default function InstructionsScreen() {
                           <div className="inline-flex items-center justify-center rounded-lg border-2 border-neutral-200 bg-white px-8 py-5">
                             <span
                               className="text-4xl font-black tracking-tight"
-                              style={{ color: STROOP_COLORS[3].hex }}
+                              style={{ color: ex.d.hex }}
                             >
-                              VERDE
+                              {ex.c.name}
                             </span>
                           </div>
                           <p className="text-sm text-neutral-700 font-medium">
-                            Respuesta correcta: VERDE (leer la palabra, ignorar la tinta café)
+                            Respuesta correcta: {ex.c.name} (leer la palabra, ignorar la tinta {ex.d.label})
                           </p>
                         </>
                       )}
                       {block.condition === 'STROOP' && (
                         <>
                           <div className="inline-flex items-center justify-center rounded-lg border-2 border-neutral-200 bg-white px-8 py-5">
-                            <span className="text-4xl font-black tracking-tight" style={{ color: STROOP_COLORS[0].hex }}>
-                              VERDE
+                            <span className="text-4xl font-black tracking-tight" style={{ color: ex.a.hex }}>
+                              {ex.c.name}
                             </span>
                           </div>
                           <p className="text-sm text-neutral-700 font-medium">
-                            Respuesta correcta: ROJO (color de la tinta, ignorar la palabra)
+                            Respuesta correcta: {ex.a.name} (color de la tinta, ignorar la palabra)
                           </p>
                         </>
                       )}

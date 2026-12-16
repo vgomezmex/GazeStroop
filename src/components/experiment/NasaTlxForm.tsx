@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useAppStore } from '@/stores/useAppStore'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Slider } from '@/components/ui/slider'
+import ScaleButtons from '@/components/shared/ScaleButtons'
 import { Label } from '@/components/ui/label'
 import { Brain, ChevronLeft, ChevronRight } from 'lucide-react'
 
@@ -70,16 +70,21 @@ const DIMENSIONS: DimensionDef[] = [
 
 export default function NasaTlxForm() {
   const { config, setNasaTlx, setAppState } = useAppStore()
-  const step = config.nasaTlxStep || 5
+  // v39: casillas en lugar de deslizador. Con paso 5 son 21 posiciones (0, 5, ... 100),
+  // como la escala original de NASA-TLX. Un paso menor a 5 daría más de 21 casillas
+  // (ilegible), así que se usa 5 como mínimo para la parte visible.
+  const step = Math.max(5, config.nasaTlxStep || 5)
 
-  const [values, setValues] = useState<Record<string, number>>({
-    mentalDemand: 50,
-    physicalDemand: 50,
-    temporalDemand: 50,
-    performance: 50,
-    effort: 50,
-    frustration: 50,
+  // Sin valor inicial: null hasta que el participante elija (antes arrancaba en 50).
+  const [values, setValues] = useState<Record<string, number | null>>({
+    mentalDemand: null,
+    physicalDemand: null,
+    temporalDemand: null,
+    performance: null,
+    effort: null,
+    frustration: null,
   })
+  const unanswered = Object.values(values).filter((v) => v === null).length
 
   const [page, setPage] = useState(0)
   const ITEMS_PER_PAGE_MOBILE = 2
@@ -102,30 +107,30 @@ export default function NasaTlxForm() {
   // simple del puntaje global siga siendo válido sin tener que tocar esa
   // fórmula). Solo 'performance' se invierte; las demás dimensiones ya
   // están alineadas (0=bajo/bueno, 100=alto/malo) y no necesitan conversión.
-  const toDisplayValue = (key: string, stored: number) => (key === 'performance' ? 100 - stored : stored)
+  const toDisplayValue = (key: string, stored: number | null) =>
+    stored === null ? null : key === 'performance' ? 100 - stored : stored
   const toStoredValue = (key: string, displayed: number) => (key === 'performance' ? 100 - displayed : displayed)
 
-  const handleValueChange = (key: string, displayedVal: number[]) => {
-    setValues(prev => ({ ...prev, [key]: toStoredValue(key, displayedVal[0]) }))
+  const handleValueChange = (key: string, displayedVal: number) => {
+    setValues(prev => ({ ...prev, [key]: toStoredValue(key, displayedVal) }))
   }
 
   const handleSubmit = () => {
+    const { mentalDemand, physicalDemand, temporalDemand, performance, effort, frustration } = values
+    if (
+      mentalDemand === null || physicalDemand === null || temporalDemand === null ||
+      performance === null || effort === null || frustration === null
+    ) return
     const globalScore =
-      (values.mentalDemand +
-        values.physicalDemand +
-        values.temporalDemand +
-        values.performance +
-        values.effort +
-        values.frustration) /
-      6
+      (mentalDemand + physicalDemand + temporalDemand + performance + effort + frustration) / 6
 
     setNasaTlx({
-      mentalDemand: values.mentalDemand,
-      physicalDemand: values.physicalDemand,
-      temporalDemand: values.temporalDemand,
-      performance: values.performance,
-      effort: values.effort,
-      frustration: values.frustration,
+      mentalDemand,
+      physicalDemand,
+      temporalDemand,
+      performance,
+      effort,
+      frustration,
       globalScore: Math.round(globalScore * 10) / 10,
       method: config.nasaTlxMethod || 'simple',
     })
@@ -145,7 +150,7 @@ export default function NasaTlxForm() {
             Evaluación de Carga de Trabajo — NASA-TLX
           </h1>
           <p className="text-sm text-neutral-500 max-w-md mx-auto">
-            Para cada dimensión, ajuste la barra según su experiencia durante la tarea
+            Para cada dimensión, toque el número que corresponda a su experiencia durante la tarea
           </p>
         </div>
 
@@ -180,25 +185,24 @@ export default function NasaTlxForm() {
                       {dim.label}
                     </Label>
                     <span className="text-sm font-bold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                      {toDisplayValue(dim.key, values[dim.key])}
+                      {toDisplayValue(dim.key, values[dim.key]) ?? '—'}
                     </span>
                   </div>
                   <p className="text-sm text-neutral-500">{dim.description}</p>
                   {dim.note && (
                     <p className="text-xs text-amber-600 font-medium">{dim.note}</p>
                   )}
-                  <Slider
-                    value={[toDisplayValue(dim.key, values[dim.key])]}
-                    onValueChange={(v) => handleValueChange(dim.key, v)}
+                  <ScaleButtons
+                    value={toDisplayValue(dim.key, values[dim.key])}
+                    onChange={(v) => handleValueChange(dim.key, v)}
                     min={0}
                     max={100}
                     step={step}
-                    className="w-full"
+                    lowLabel={dim.lowLabel ?? 'Bajo'}
+                    highLabel={dim.highLabel ?? 'Alto'}
+                    ariaLabel={dim.label}
+                    accent="emerald"
                   />
-                  <div className="flex justify-between text-xs text-neutral-400">
-                    <span>{dim.lowLabel ?? 'Bajo'}</span>
-                    <span>{dim.highLabel ?? 'Alto'}</span>
-                  </div>
                 </CardContent>
               </Card>
             )
@@ -217,8 +221,14 @@ export default function NasaTlxForm() {
             Anterior
           </Button>
 
+          {unanswered > 0 && (
+            <span className="text-sm text-neutral-500 self-center">
+              Falta contestar {unanswered} {unanswered === 1 ? 'dimensión' : 'dimensiones'}
+            </span>
+          )}
           <Button
             onClick={handleSubmit}
+            disabled={unanswered > 0}
             className="bg-emerald-600 hover:bg-emerald-700 text-white"
           >
             Enviar Evaluación

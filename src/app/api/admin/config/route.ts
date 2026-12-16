@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { requireAdmin } from '@/lib/adminAuth';
+import { validateExperimentColors } from '@/lib/colors';
 
 // GET is intentionally public (no requireAdmin): the participant-facing
 // app (consent form, experiment timing, block order, eye tracker settings,
@@ -32,6 +33,17 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const entries = body as Record<string, string>;
+
+    // v39: la paleta del experimento debe ser exactamente 4 colores del catálogo
+    // que no estén reservados para la práctica.
+    if ('experimentColors' in entries) {
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(entries.experimentColors); } catch { /* inválido */ }
+      const colorError = validateExperimentColors(parsed);
+      if (colorError) {
+        return NextResponse.json({ error: `Colores del experimento: ${colorError}` }, { status: 400 });
+      }
+    }
 
     for (const [key, value] of Object.entries(entries)) {
       await db.experimentConfig.upsert({

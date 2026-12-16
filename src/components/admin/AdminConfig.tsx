@@ -3,6 +3,14 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useAppStore } from '@/stores/useAppStore'
 import { AVAILABLE_BLOCKS, DEFAULT_BLOCK_ORDER, type ExperimentConfig } from '@/types/experiment'
+import {
+  COLOR_CATALOG,
+  DEFAULT_EXPERIMENT_COLORS,
+  EXPERIMENT_COLOR_COUNT,
+  paletteWarnings,
+  parseExperimentColors,
+  validateExperimentColors,
+} from '@/lib/colors'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -22,6 +30,7 @@ import { Badge } from '@/components/ui/badge'
 
 const DEFAULT_CONFIG: ExperimentConfig = {
   blockOrder: [...DEFAULT_BLOCK_ORDER],
+  experimentColors: [...DEFAULT_EXPERIMENT_COLORS],
   trialsPerBlock: 40,
   maxExposureMs: 2000,
   interTrialIntervalMs: 1000,
@@ -87,6 +96,8 @@ function deserializeConfig(data: Record<string, string>): ExperimentConfig {
           config.blockOrder = parsed
         }
       } catch { /* keep default */ }
+    } else if (typedKey === 'experimentColors') {
+      config.experimentColors = parseExperimentColors(value)
     } else if (typedKey === 'nasaTlxMethod') {
       if (value === 'simple' || value === 'weighted') {
         config.nasaTlxMethod = value
@@ -131,7 +142,24 @@ export default function AdminConfig() {
     setLocalConfig((prev) => ({ ...prev, [key]: value }))
   }
 
+  const toggleExperimentColor = (name: string) => {
+    setLocalConfig((prev) => {
+      const cur = prev.experimentColors
+      if (cur.includes(name)) return { ...prev, experimentColors: cur.filter((n) => n !== name) }
+      if (cur.length >= EXPERIMENT_COLOR_COUNT) {
+        toast.error(`Ya hay ${EXPERIMENT_COLOR_COUNT} colores elegidos: quite uno antes de agregar otro`)
+        return prev
+      }
+      return { ...prev, experimentColors: [...cur, name] }
+    })
+  }
+
   const handleSave = async () => {
+    const colorError = validateExperimentColors(config.experimentColors)
+    if (colorError) {
+      toast.error(`Colores del experimento: ${colorError}`)
+      return
+    }
     setSaving(true)
     try {
       const serialized = serializeConfig(config)
@@ -312,6 +340,63 @@ export default function AdminConfig() {
                 </SelectContent>
               </Select>
             </div>
+          </CardContent>
+        </Card>
+
+        {/* Colores del experimento (v39) */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Colores del experimento</CardTitle>
+            <CardDescription>
+              Elija exactamente {EXPERIMENT_COLOR_COUNT} colores para el experimento real. Los {COLOR_CATALOG.filter((c) => c.reservedForPractice).length} reservados se usan en la práctica y no se pueden elegir aquí (así el participante no memoriza colores antes de la prueba).
+              Defina la paleta antes de empezar a recolectar: cambiarla a mitad del estudio mezcla grupos no comparables. Cada sesión guarda los colores que tuvo.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              {COLOR_CATALOG.map((c) => {
+                const idx = config.experimentColors.indexOf(c.name)
+                const selected = idx >= 0
+                return (
+                  <button
+                    key={c.name}
+                    type="button"
+                    disabled={c.reservedForPractice}
+                    onClick={() => toggleExperimentColor(c.name)}
+                    aria-pressed={selected}
+                    className={`relative rounded-lg border-2 p-2 text-left transition-colors ${
+                      c.reservedForPractice
+                        ? 'border-neutral-200 bg-neutral-50 opacity-60 cursor-not-allowed'
+                        : selected
+                          ? 'border-emerald-500 bg-emerald-50 cursor-pointer'
+                          : 'border-neutral-200 bg-white hover:border-neutral-400 cursor-pointer'
+                    }`}
+                  >
+                    <div className="h-12 rounded-md border border-black/10" style={{ backgroundColor: c.hex }} />
+                    <p className="mt-2 text-sm font-medium text-neutral-800">{c.label}</p>
+                    <p className="text-xs text-neutral-500">
+                      {c.reservedForPractice ? 'Reservado para la práctica' : selected ? `Experimento · ${idx + 1}` : 'Disponible'}
+                    </p>
+                  </button>
+                )
+              })}
+            </div>
+            <p className="text-sm text-neutral-600">
+              Elegidos: <strong>{config.experimentColors.length}</strong> de {EXPERIMENT_COLOR_COUNT}
+              {config.experimentColors.length === EXPERIMENT_COLOR_COUNT
+                ? ''
+                : ' — falta elegir ' + (EXPERIMENT_COLOR_COUNT - config.experimentColors.length)}
+            </p>
+            {config.experimentColors.length === EXPERIMENT_COLOR_COUNT && paletteWarnings(config.experimentColors).length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-1">
+                <p className="font-medium">Revise estos avisos (no impiden guardar):</p>
+                <ul className="list-disc pl-5 space-y-1">
+                  {paletteWarnings(config.experimentColors).map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </CardContent>
         </Card>
 

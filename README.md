@@ -15,6 +15,8 @@ GazeStroop administers a computerized Stroop paradigm and records, synchronized 
 - **Complete session protocol (10 steps):** informed consent (versioned), pre-test questionnaire (sections A–G, with non-blocking coherence warnings), 5-point eye-tracker calibration, task instructions with one example per block, optional practice with its own color palette, 10 s pupil baseline, experimental blocks, NASA-TLX, post-task sections J/K/L and a session report.
 - **Live detection monitor (v1.1):** a separate read-only window for the researcher's screen shows a green/amber/red indicator of eye detection (LPV/RPV) over a 2 s moving window, ignoring blinks.
 - **Five Stroop conditions:** Neutral (`XXXX`), Word, Reverse Stroop, Color and Stroop. Block order, trials per block (4–48), exposure time, inter-trial interval and instruction time are configurable.
+- **Configurable experiment palette (v1.2):** the researcher chooses the four experimental colors from a catalog of ten (four more are reserved for practice). The server validates the choice (four distinct colors, none from the practice palette) and the panel warns about pairs that are hard to tell apart. The palette is stored with every session and exported (`colores_experimento`).
+- **Unbiased rating scales (v1.2):** sections C, D, J and NASA-TLX use button scales with no preselected value, so an untouched item cannot be saved as a default score. The participant form also records color vision (`Daltonismo`).
 - **Balanced trials:** congruent/neutral blocks assign N/4 trials to each color; incongruent blocks distribute trials evenly over the 12 non-matching word–ink pairs; option positions are randomized.
 - **Eye tracking per trial:** every gaze, fixation, pupil and blink sample is stored with its session, trial and phase (`trial` / `baseline`). Pupil diameter in mm and px, BPOG/FPOG, camera-image data and blinks are kept raw.
 - **Behavioral metrics:** reaction time (via `performance.now()`), accuracy, errors, omissions, anticipatory responses, per-block mean/median/SD/CV, and two clean interference contrasts: Stroop − Neutral and Reverse Stroop − Word (Color Test is reported separately), plus accuracy cost.
@@ -32,7 +34,7 @@ GazeStroop administers a computerized Stroop paradigm and records, synchronized 
 | Component | Version / notes |
 |---|---|
 | Node.js | ≥ 20 (with npm) |
-| Browser | Chromium-based (Chrome, Edge) recommended |
+| Browser | Firefox or a Chromium-based browser (tested with Firefox on Windows 10) |
 | Eye tracker | Gazepoint GP3 / GP3 HD with **Gazepoint Control** running (optional if you use mock mode) |
 | OS | Windows, macOS or Linux |
 
