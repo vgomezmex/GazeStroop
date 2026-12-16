@@ -5,7 +5,7 @@ type: software
 version: 1.2.0
 date-released: 2026-12-16
 license: MIT
-doi: 10.5281/zenodo.23355413
+doi: 10.5281/zenodo.25268113
 repository-code: "https://github.com/vgomezmex/GazeStroop"
 keywords:
   - Stroop

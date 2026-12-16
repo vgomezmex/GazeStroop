@@ -1,6 +1,6 @@
 # GazeStroop
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23355413.svg)](https://doi.org/10.5281/zenodo.23355413) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25268113.svg)](https://doi.org/10.5281/zenodo.25268113) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **An open-source web platform for multimodal Stroop experiments with synchronized eye tracking, pupillometry and NASA-TLX.**
 
@@ -143,7 +143,7 @@ src/types/            Conditions, colors and data types
 
 ## How to cite
 
-If you use GazeStroop, please cite the software: https://doi.org/10.5281/zenodo.23355413 (see also [`CITATION.cff`](CITATION.cff)). The article describing the software is currently under review.
+If you use GazeStroop, please cite the software: https://doi.org/10.5281/zenodo.25268113 (see also [`CITATION.cff`](CITATION.cff)). The article describing the software is currently under review.
 
 ## License
 
